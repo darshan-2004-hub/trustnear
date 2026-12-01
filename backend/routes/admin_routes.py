@@ -6,7 +6,7 @@ from sqlalchemy import or_, and_
 from sqlalchemy.orm import aliased
 from models.schema_models import (
     db, User, ProviderProfile, Booking, Review, TrustMetric,
-    ProviderNoShow, ProviderPortfolio, AdminAuditLog, log_admin_action, Payment
+    ProviderNoShow, ProviderPortfolio, AdminAuditLog, log_admin_action, Payment, ArrivalVerification
 )
 from routes.auth_routes import token_required
 from routes.provider_routes import calculate_provider_reliability
@@ -1757,4 +1757,101 @@ def admin_refund_payment(current_user, payment_id):
         'success': True,
         'message': 'Refund recorded successfully.',
         'payment': payment.to_dict()
+    }), 200
+
+
+@admin_bp.route('/arrivals', methods=['GET'])
+@admin_bp.route('/arrivals/', methods=['GET'])
+@admin_required
+def admin_get_arrival_verifications(current_user):
+    """
+    GET /api/admin/arrivals
+    Returns arrival verification monitoring records for accepted, in_progress,
+    and completed bookings, allowing admins to spot unverified arrivals.
+    """
+    status_filter = (request.args.get('status') or 'all').strip().lower()
+    search_q = (request.args.get('search') or '').strip().lower()
+
+    CustomerAlias = aliased(User)
+    ProviderAlias = aliased(User)
+
+    rows = (
+        db.session.query(Booking, CustomerAlias, ProviderAlias, ArrivalVerification)
+        .join(CustomerAlias, Booking.customer_id == CustomerAlias.id)
+        .join(ProviderAlias, Booking.provider_id == ProviderAlias.id)
+        .outerjoin(ArrivalVerification, ArrivalVerification.booking_id == Booking.id)
+        .filter(
+            or_(
+                Booking.status.in_(['accepted', 'in_progress', 'completed']),
+                ArrivalVerification.id.isnot(None)
+            )
+        )
+        .order_by(Booking.booking_date.desc(), Booking.booking_time.desc(), Booking.id.desc())
+        .all()
+    )
+
+    records = []
+    verified_count = 0
+    unverified_count = 0
+    failed_count = 0
+
+    for booking, customer, provider, av in rows:
+        v_status = av.verification_status if av else 'not_verified'
+        is_verified = bool(av.is_verified) if av else False
+
+        if is_verified:
+            verified_count += 1
+        else:
+            unverified_count += 1
+            if v_status in ['failed_distance', 'location_unavailable']:
+                failed_count += 1
+
+        if status_filter == 'verified' and not is_verified:
+            continue
+        elif status_filter == 'unverified' and is_verified:
+            continue
+        elif status_filter == 'failed' and v_status not in ['failed_distance', 'location_unavailable']:
+            continue
+
+        if search_q:
+            haystack = f"{booking.id} {provider.full_name} {customer.full_name} {booking.customer_address} {booking.service_title}".lower()
+            if search_q not in haystack:
+                continue
+
+        if av and av.notes:
+            result_text = av.notes
+        elif is_verified:
+            dist_str = f"{round(av.distance_meters)}m" if av and av.distance_meters is not None else "within threshold"
+            result_text = f"Verified ({dist_str} from service location)"
+        else:
+            result_text = "Arrival not verified"
+
+        records.append({
+            'booking_id': booking.id,
+            'booking_status': booking.status,
+            'service_title': booking.service_title,
+            'booking_date': booking.booking_date.isoformat() if booking.booking_date else None,
+            'booking_time': booking.booking_time.strftime('%H:%M') if booking.booking_time else None,
+            'provider_id': provider.id,
+            'provider_name': provider.full_name,
+            'customer_name': customer.full_name,
+            'customer_address': booking.customer_address,
+            'verification_status': v_status,
+            'is_verified': is_verified,
+            'verified_at': av.verified_at.isoformat() if av and av.verified_at else None,
+            'distance_meters': round(av.distance_meters, 1) if av and av.distance_meters is not None else None,
+            'threshold_meters': av.threshold_meters if av else 500.0,
+            'verification_result': result_text,
+        })
+
+    return jsonify({
+        'success': True,
+        'count': len(records),
+        'stats': {
+            'total_monitored': verified_count + unverified_count,
+            'verified_count': verified_count,
+            'unverified_count': unverified_count,
+            'failed_count': failed_count,
+        },
+        'arrivals': records
     }), 200

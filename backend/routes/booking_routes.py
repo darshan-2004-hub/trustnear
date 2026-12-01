@@ -1,8 +1,10 @@
+import math
 from datetime import datetime, timezone, timedelta, time
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, current_app
+from config import Config
 from models.schema_models import (
   db, User, Booking, ProviderProfile, Message,
-  ProviderAvailability, ProviderNoShow
+  ProviderAvailability, ProviderNoShow, ArrivalVerification
 )
 from routes.auth_routes import token_required
 from ml.recalculator import recalculate_provider_trust
@@ -10,6 +12,16 @@ from ml.recalculator import recalculate_provider_trust
 booking_bp = Blueprint('booking_bp', __name__)
 
 IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _haversine_meters(lat1, lon1, lat2, lon2):
+  """Calculate great-circle distance in meters between two WGS84 coordinates."""
+  r = 6371000.0
+  phi1, phi2 = math.radians(lat1), math.radians(lat2)
+  d_phi = math.radians(lat2 - lat1)
+  d_lambda = math.radians(lon2 - lon1)
+  a = math.sin(d_phi / 2.0) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(d_lambda / 2.0) ** 2
+  return 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
 
 VALID_STATUS_TRANSITIONS = {
   'pending': ['accepted', 'cancelled'],
@@ -177,6 +189,9 @@ def create_booking(current_user):
 @booking_bp.route('', methods=['GET'])
 @token_required
 def get_user_bookings(current_user):
+  if current_user.role not in ['customer', 'provider']:
+    return jsonify({'success': False, 'message': 'Forbidden: Only customers and providers can access personal bookings.'}), 403
+
   status_filter = request.args.get('status')
 
   if current_user.role == 'customer':
@@ -217,6 +232,8 @@ def get_user_bookings(current_user):
       no_show is None
     )
 
+    arrival_verif = ArrivalVerification.query.filter_by(booking_id=booking.id).first()
+
     bookings_data.append({
       'id': booking.id,
       'service_title': booking.service_title,
@@ -231,6 +248,7 @@ def get_user_bookings(current_user):
       'cancelled_by': booking.cancelled_by,
       'can_report_no_show': can_report_no_show,
       'no_show_status': no_show.status if no_show else None,
+      'arrival_verification': arrival_verif.to_public_summary() if arrival_verif else None,
       'unread_count': unread_count,
       'created_at': booking.created_at.isoformat(),
       'counterpart': {
@@ -253,6 +271,9 @@ def get_user_bookings(current_user):
 @booking_bp.route('/<int:booking_id>/status', methods=['PATCH'])
 @token_required
 def update_booking_status(current_user, booking_id):
+  if current_user.role not in ['customer', 'provider']:
+    return jsonify({'success': False, 'message': 'Forbidden: Role not permitted for this endpoint.'}), 403
+
   booking = Booking.query.get(booking_id)
   if not booking:
     return jsonify({'success': False, 'message': 'Booking not found.'}), 404
@@ -349,6 +370,9 @@ def mark_messages_as_read(current_user, booking_id):
   if not booking:
     return jsonify({'success': False, 'message': 'Booking not found.'}), 404
 
+  if current_user.id not in [booking.customer_id, booking.provider_id]:
+    return jsonify({'success': False, 'message': 'Not authorized to update messages for this booking.'}), 403
+
   try:
     Message.query.filter_by(
       booking_id=booking_id,
@@ -416,6 +440,142 @@ def report_booking_no_show(current_user, booking_id):
       'message': 'No-show report submitted successfully for administrative review.',
       'report': report.to_dict()
     }), 201
+  except Exception as e:
+    db.session.rollback()
+    return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500
+
+
+@booking_bp.route('/<int:booking_id>/verify-arrival', methods=['POST'])
+@token_required
+def verify_booking_arrival(current_user, booking_id):
+  """
+  Booking-specific GPS arrival verification for the assigned provider.
+  Compares provider's live coordinates against the booking's service location
+  using a configurable distance threshold.
+  """
+  if current_user.role != 'provider':
+    return jsonify({'success': False, 'message': 'Forbidden: Only assigned service providers can verify arrival.'}), 403
+
+  acct_status = getattr(current_user, 'account_status', 'active')
+  if acct_status == 'suspended':
+    return jsonify({'success': False, 'message': 'Your provider account is suspended.'}), 403
+  if acct_status == 'deleted':
+    return jsonify({'success': False, 'message': 'Account is inactive.'}), 403
+
+  booking = Booking.query.get(booking_id)
+  if not booking:
+    return jsonify({'success': False, 'message': 'Booking not found.'}), 404
+
+  if booking.provider_id != current_user.id:
+    return jsonify({'success': False, 'message': 'Forbidden: You are not the assigned provider for this booking.'}), 403
+
+  if booking.status != 'accepted':
+    return jsonify({
+      'success': False,
+      'message': 'Arrival verification is only available when the booking is in accepted status.'
+    }), 400
+
+  existing = ArrivalVerification.query.filter_by(booking_id=booking.id).first()
+  if existing and existing.is_verified:
+    return jsonify({
+      'success': False,
+      'message': 'Arrival has already been verified for this booking.',
+      'arrival_verification': existing.to_public_summary()
+    }), 409
+
+  # Enforce approaching scheduled service window (2 hours before to 4 hours after scheduled time in IST)
+  now_ist_dt = datetime.now(IST).replace(tzinfo=None)
+  apt_datetime = datetime.combine(booking.booking_date, booking.booking_time)
+  if now_ist_dt < apt_datetime - timedelta(hours=2):
+    return jsonify({
+      'success': False,
+      'message': 'Arrival verification opens 2 hours before the scheduled appointment time.'
+    }), 400
+  if now_ist_dt > apt_datetime + timedelta(hours=4):
+    return jsonify({
+      'success': False,
+      'message': 'The arrival verification window for this appointment has expired.'
+    }), 400
+
+  data = request.get_json(silent=True) or {}
+  try:
+    prov_lat = float(data.get('latitude'))
+    prov_lon = float(data.get('longitude'))
+  except (TypeError, ValueError):
+    return jsonify({'success': False, 'message': 'Valid GPS latitude and longitude are required.'}), 400
+
+  if (
+    math.isnan(prov_lat) or math.isnan(prov_lon) or
+    not (-90.0 <= prov_lat <= 90.0) or
+    not (-180.0 <= prov_lon <= 180.0) or
+    (prov_lat == 0.0 and prov_lon == 0.0)
+  ):
+    return jsonify({'success': False, 'message': 'Invalid or inaccurate GPS coordinates provided.'}), 400
+
+  threshold_m = float(current_app.config.get('ARRIVAL_VERIFICATION_THRESHOLD_METERS', Config.ARRIVAL_VERIFICATION_THRESHOLD_METERS))
+
+  try:
+    if existing is None:
+      existing = ArrivalVerification(
+        booking_id=booking.id,
+        provider_id=current_user.id,
+        threshold_meters=threshold_m
+      )
+      db.session.add(existing)
+
+    existing.provider_latitude = prov_lat
+    existing.provider_longitude = prov_lon
+    existing.threshold_meters = threshold_m
+
+    if booking.customer_latitude is None or booking.customer_longitude is None:
+      existing.service_latitude = None
+      existing.service_longitude = None
+      existing.distance_meters = None
+      existing.verification_status = 'location_unavailable'
+      existing.is_verified = False
+      existing.verified_at = None
+      existing.notes = 'Service location GPS coordinates are not recorded on this booking.'
+      db.session.commit()
+      return jsonify({
+        'success': False,
+        'verified': False,
+        'message': 'Service location coordinates are unavailable for this booking.',
+        'arrival_verification': existing.to_public_summary()
+      }), 400
+
+    svc_lat = float(booking.customer_latitude)
+    svc_lon = float(booking.customer_longitude)
+    dist_m = _haversine_meters(prov_lat, prov_lon, svc_lat, svc_lon)
+    is_within = dist_m <= threshold_m
+
+    existing.service_latitude = svc_lat
+    existing.service_longitude = svc_lon
+    existing.distance_meters = round(dist_m, 2)
+    existing.is_verified = is_within
+    existing.verification_status = 'verified' if is_within else 'failed_distance'
+    existing.verified_at = now_ist_dt if is_within else None
+    existing.notes = (
+      f'Verified within {round(dist_m)}m of service location.'
+      if is_within
+      else f'Provider is {round(dist_m)}m away (threshold: {round(threshold_m)}m).'
+    )
+    db.session.commit()
+
+    if is_within:
+      return jsonify({
+        'success': True,
+        'verified': True,
+        'message': f'Arrival verified ({round(dist_m)}m from service location).',
+        'arrival_verification': existing.to_public_summary()
+      }), 200
+
+    return jsonify({
+      'success': False,
+      'verified': False,
+      'message': f'You are {round(dist_m)}m from the service location (must be within {round(threshold_m)}m).',
+      'arrival_verification': existing.to_public_summary()
+    }), 400
+
   except Exception as e:
     db.session.rollback()
     return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500

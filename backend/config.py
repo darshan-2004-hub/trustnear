@@ -36,3 +36,6 @@ class Config:
         "pool_recycle": 280,
         "pool_pre_ping": True,
     }
+
+    # Provider Arrival Verification threshold (meters)
+    ARRIVAL_VERIFICATION_THRESHOLD_METERS = float(os.getenv("ARRIVAL_VERIFICATION_THRESHOLD_METERS", 500.0))

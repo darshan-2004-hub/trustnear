@@ -26,7 +26,7 @@ const AdminLogin = () => {
   const [submitting, setSubmitting] = useState(false);
   const [loginSuccess, setLoginSuccess] = useState(false);
 
-  const { login, logout } = useAuth();
+  const { persistSession, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -76,12 +76,9 @@ const AdminLogin = () => {
           return;
         }
 
-        await login(email.trim().toLowerCase(), password);
+        persistSession(verifyRes.data.token, loggedUser);
         setLoginSuccess(true);
-
-        setTimeout(() => {
-          navigate('/admin', { replace: true });
-        }, 800);
+        navigate('/admin', { replace: true });
       } else {
         setServerError(verifyRes.data?.message || 'Invalid administrator credentials.');
       }

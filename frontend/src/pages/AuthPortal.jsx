@@ -2,12 +2,9 @@ import React from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
   User,
-  Wrench,
   ArrowRight,
   Sparkles,
-  CheckCircle2,
-  Lock,
-  ChevronRight
+  CheckCircle2
 } from 'lucide-react';
 
 const AuthPortal = () => {
@@ -21,163 +18,80 @@ const AuthPortal = () => {
 
   return (
     <div className="min-h-[calc(100vh-4rem)] bg-tech-grid text-[#172033] py-12 px-4 sm:px-6 lg:px-8 flex flex-col justify-center relative overflow-hidden">
-      
       {/* Ambient Vivid Glowing Orbs */}
       <div className="aurora-glow-1 -top-24 left-1/4 pointer-events-none" />
       <div className="aurora-glow-2 -bottom-24 right-1/4 pointer-events-none" />
-      <div className="max-w-4xl mx-auto w-full space-y-8 relative z-10">
-        
+
+      <div className="max-w-lg mx-auto w-full space-y-8 relative z-10">
         {/* Header Banner */}
         <div className="text-center space-y-3">
           <div className="inline-flex items-center space-x-2 px-3.5 py-1.5 rounded-full bg-white/90 border border-emerald-200 text-emerald-700 text-xs font-bold shadow-xs">
             <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-            <span>Secure Access & Identity</span>
+            <span>Customer Access</span>
           </div>
 
           <h1 className="text-3xl sm:text-4xl font-black text-[#172033] tracking-tight">
-            Choose Your TrustNear Experience
+            Welcome to TrustNear
           </h1>
-          <p className="text-xs sm:text-sm text-[#475569] max-w-xl mx-auto leading-relaxed">
-            Select your account type to access verified home services or manage your professional trade business.
+          <p className="text-xs sm:text-sm text-[#475569] max-w-md mx-auto leading-relaxed">
+            Sign in or create a customer account to discover verified local home service professionals in Mangaluru.
           </p>
         </div>
 
-        {/* 2 Main Role Choice Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-
-          {/* CARD 1: CUSTOMER */}
-          <div className="glass-card rounded-2xl p-6 sm:p-8 flex flex-col justify-between border-t-4 border-t-emerald-600 transition-all group relative overflow-hidden">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center group-hover:scale-105 transition-transform">
-                  <User className="w-7 h-7" />
-                </div>
-                <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 uppercase tracking-wider">
-                  Homeowner / Client
-                </span>
+        {/* Customer Card */}
+        <div className="glass-card rounded-2xl p-6 sm:p-8 flex flex-col justify-between border-t-4 border-t-emerald-600 transition-all group relative overflow-hidden">
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="w-14 h-14 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-200 flex items-center justify-center group-hover:scale-105 transition-transform">
+                <User className="w-7 h-7" />
               </div>
-
-              <div>
-                <h2 className="text-xl font-bold text-[#172033] group-hover:text-emerald-700 transition-colors">
-                  Continue as Customer
-                </h2>
-                <p className="text-xs text-[#475569] mt-1.5 leading-relaxed">
-                  Looking for trusted plumbers, electricians, carpenters, or cleaners with verified community reviews and fair prices.
-                </p>
-              </div>
-
-              <div className="space-y-2.5 pt-3 border-t border-emerald-100 text-xs text-[#475569]">
-                <div className="flex items-center space-x-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Explainable ML trust scores and transparent ratings</span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Local radar discovery across Mangaluru</span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                  <span>Real-time booking coordination & 1-click digital invoices</span>
-                </div>
-              </div>
+              <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 uppercase tracking-wider">
+                Customer Account
+              </span>
             </div>
 
-            <div className="space-y-2.5 pt-6 mt-4 border-t border-emerald-100">
-              <button
-                onClick={() => handleNavigate('/login/customer')}
-                className="w-full btn-primary py-2.5 text-xs font-bold flex items-center justify-center space-x-2 shadow-xs cursor-pointer"
-              >
-                <span>Sign In as Customer</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-              
-              <button
-                onClick={() => handleNavigate('/register/customer')}
-                className="w-full btn-secondary py-2.5 text-xs font-semibold flex items-center justify-center space-x-1.5 cursor-pointer"
-              >
-                <span>New customer? Create an account</span>
-              </button>
+            <div>
+              <h2 className="text-xl font-bold text-[#172033] group-hover:text-emerald-700 transition-colors">
+                Continue as Customer
+              </h2>
+              <p className="text-xs text-[#475569] mt-1.5 leading-relaxed">
+                Looking for trusted plumbers, electricians, carpenters, or cleaners with verified community reviews and fair prices.
+              </p>
+            </div>
+
+            <div className="space-y-2.5 pt-3 border-t border-emerald-100 text-xs text-[#475569]">
+              <div className="flex items-center space-x-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Explainable ML trust scores and transparent ratings</span>
+              </div>
+              <div className="flex items-center space-x-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Local radar discovery across Mangaluru</span>
+              </div>
+              <div className="flex items-center space-x-2">
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                <span>Real-time booking coordination &amp; digital invoices</span>
+              </div>
             </div>
           </div>
 
-          {/* CARD 2: SERVICE PROVIDER */}
-          <div className="glass-card rounded-2xl p-6 sm:p-8 flex flex-col justify-between border-t-4 border-t-sky-600 transition-all group relative overflow-hidden">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="w-14 h-14 rounded-2xl bg-sky-50 text-sky-600 border border-sky-200 flex items-center justify-center group-hover:scale-105 transition-transform">
-                  <Wrench className="w-7 h-7 text-sky-600" />
-                </div>
-                <span className="text-[11px] font-bold text-sky-800 bg-sky-50 px-2.5 py-1 rounded-full border border-sky-200 uppercase tracking-wider">
-                  Verified Professional
-                </span>
-              </div>
-
-              <div>
-                <h2 className="text-xl font-bold text-[#172033] group-hover:text-sky-700 transition-colors">
-                  Continue as Service Provider
-                </h2>
-                <p className="text-xs text-[#475569] mt-1.5 leading-relaxed">
-                  Offer your skilled trade, receive verified customer requests, track monthly earnings, and build a trusted local reputation.
-                </p>
-              </div>
-
-              <div className="space-y-2.5 pt-3 border-t border-sky-100 text-xs text-[#475569]">
-                <div className="flex items-center space-x-2">
-                  <CheckCircle2 className="w-4 h-4 text-sky-600 shrink-0" />
-                  <span>Dedicated Provider Analytics & Earnings Dashboard</span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <CheckCircle2 className="w-4 h-4 text-sky-600 shrink-0" />
-                  <span>Real-time Job Queue to accept or decline incoming jobs</span>
-                </div>
-                <div className="flex items-center space-x-2">
-                  <CheckCircle2 className="w-4 h-4 text-sky-600 shrink-0" />
-                  <span>Direct client chat and automated trust score growth</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2.5 pt-6 mt-4 border-t border-sky-100">
-              <button
-                onClick={() => handleNavigate('/login/provider')}
-                className="w-full btn-primary py-2.5 text-xs font-bold flex items-center justify-center space-x-2 shadow-xs cursor-pointer"
-              >
-                <span>Sign In as Provider</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-
-              <button
-                onClick={() => handleNavigate('/register/provider')}
-                className="w-full btn-secondary py-2.5 text-xs font-semibold flex items-center justify-center space-x-1.5 cursor-pointer"
-              >
-                <span>Register your trade business</span>
-              </button>
-            </div>
-          </div>
-
-        </div>
-
-        {/* Discrete Admin Access Footer Section */}
-        <div className="p-4 rounded-2xl glass-panel flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-[#475569]">
-          <div className="flex items-center space-x-2">
-            <Lock className="w-4 h-4 text-teal-600 shrink-0" />
-            <span>Platform Administrator or Moderator?</span>
-          </div>
-
-          <div className="flex items-center space-x-4">
+          <div className="space-y-2.5 pt-6 mt-4 border-t border-emerald-100">
             <button
-              onClick={() => handleNavigate('/login/admin')}
-              className="text-teal-700 hover:text-teal-900 font-bold flex items-center space-x-1 hover:underline cursor-pointer"
+              onClick={() => handleNavigate('/login/customer')}
+              className="w-full btn-primary py-2.5 text-xs font-bold flex items-center justify-center space-x-2 shadow-xs cursor-pointer"
             >
-              <span>Staff Login</span>
-              <ChevronRight className="w-3.5 h-3.5" />
+              <span>Customer Login</span>
+              <ArrowRight className="w-4 h-4" />
             </button>
-            <span className="text-[11px] text-[#475569]/70 italic hidden md:inline">
-              (Public admin registration is strictly restricted)
-            </span>
+
+            <button
+              onClick={() => handleNavigate('/register/customer')}
+              className="w-full btn-secondary py-2.5 text-xs font-semibold flex items-center justify-center space-x-1.5 cursor-pointer"
+            >
+              <span>New customer? Create an account</span>
+            </button>
           </div>
         </div>
-
       </div>
     </div>
   );

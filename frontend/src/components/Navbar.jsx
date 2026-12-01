@@ -62,7 +62,7 @@ const Navbar = () => {
         <div className="flex justify-between items-center h-16">
           
           {/* Logo & Brand */}
-          <Link to="/" className="flex items-center space-x-3 group">
+          <Link to={isProvider ? "/provider-dashboard" : isAdmin ? "/admin" : "/"} className="flex items-center space-x-3 group">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-600 to-sky-600 text-white p-0.5 shadow-md shadow-emerald-600/20 flex items-center justify-center">
               <ShieldCheck className="w-6 h-6 text-white" />
             </div>
@@ -81,58 +81,75 @@ const Navbar = () => {
 
           {/* Desktop Nav Links */}
           <div className="hidden md:flex items-center space-x-1.5">
-            <Link
-              to="/"
-              className={`px-3.5 py-2 rounded-xl text-sm font-semibold transition-all ${
-                isActive('/') 
-                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs' 
-                  : 'text-[#475569] hover:text-[#065f46] hover:bg-emerald-50/60'
-              }`}
-            >
-              Home
-            </Link>
-
-            {/* Provider-Specific Dashboard Link */}
-            {isUserLoggedIn && isProvider && (
+            {(!isUserLoggedIn || (!isProvider && !isAdmin)) && (
               <Link
-                to="/provider-dashboard"
-                className={`flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold transition-all ${
-                  isActive('/provider-dashboard') 
+                to="/"
+                className={`px-3.5 py-2 rounded-xl text-sm font-semibold transition-all ${
+                  isActive('/') 
                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs' 
                     : 'text-[#475569] hover:text-[#065f46] hover:bg-emerald-50/60'
                 }`}
               >
-                <TrendingUp className="w-4 h-4 text-emerald-600" />
-                <span>Dashboard</span>
+                Home
               </Link>
             )}
 
-            {/* Job Queue for Providers / My Bookings for Customers */}
-            {isUserLoggedIn && (
+            {/* Provider-Specific Navigation */}
+            {isUserLoggedIn && isProvider && (
+              <>
+                <Link
+                  to="/provider-dashboard"
+                  className={`flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold transition-all ${
+                    isActive('/provider-dashboard') 
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs' 
+                      : 'text-[#475569] hover:text-[#065f46] hover:bg-emerald-50/60'
+                  }`}
+                >
+                  <TrendingUp className="w-4 h-4 text-emerald-600" />
+                  <span>Dashboard</span>
+                </Link>
+                <Link
+                  to="/job-queue"
+                  className={`flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold transition-all ${
+                    isActive('/job-queue')
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs' 
+                      : 'text-[#475569] hover:text-[#065f46] hover:bg-emerald-50/60'
+                  }`}
+                >
+                  <CalendarCheck className="w-4 h-4 text-emerald-600" />
+                  <span>Job Queue</span>
+                </Link>
+              </>
+            )}
+
+            {/* Customer-Specific Navigation */}
+            {isUserLoggedIn && !isProvider && !isAdmin && (
               <Link
-                to={isProvider ? "/job-queue" : "/bookings"}
+                to="/bookings"
                 className={`flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold transition-all ${
-                  isActive('/bookings') || isActive('/job-queue')
+                  isActive('/bookings')
                     ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs' 
                     : 'text-[#475569] hover:text-[#065f46] hover:bg-emerald-50/60'
                 }`}
               >
                 <CalendarCheck className="w-4 h-4 text-emerald-600" />
-                <span>{isProvider ? 'Job Queue' : 'My Bookings'}</span>
+                <span>My Bookings</span>
               </Link>
             )}
 
-            <Link
-              to="/providers"
-              className={`flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold transition-all ${
-                isActive('/providers') || isActive('/search')
-                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs' 
-                  : 'text-[#475569] hover:text-[#065f46] hover:bg-emerald-50/60'
-              }`}
-            >
-              <Search className="w-4 h-4 text-sky-600" />
-              <span>Find Services</span>
-            </Link>
+            {(!isUserLoggedIn || (!isProvider && !isAdmin)) && (
+              <Link
+                to="/providers"
+                className={`flex items-center space-x-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold transition-all ${
+                  isActive('/providers') || isActive('/search')
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-2xs' 
+                    : 'text-[#475569] hover:text-[#065f46] hover:bg-emerald-50/60'
+                }`}
+              >
+                <Search className="w-4 h-4 text-sky-600" />
+                <span>Find Services</span>
+              </Link>
+            )}
 
             {isUserLoggedIn && !isProvider && !isAdmin && (
               <Link
@@ -192,103 +209,20 @@ const Navbar = () => {
               </div>
             ) : (
               <div className="flex items-center space-x-2">
-                {/* 1, 3, 5: Separate Sign In Direct Dropdown */}
-                <div className="relative" ref={signInRef}>
-                  <button
-                    onClick={() => {
-                      setSignInDropdownOpen(!signInDropdownOpen);
-                      setRegisterDropdownOpen(false);
-                    }}
-                    className="flex items-center space-x-1 px-3.5 py-2 text-xs font-bold text-[#172033] hover:bg-emerald-50 border border-emerald-200/70 rounded-xl transition-all cursor-pointer bg-white/75"
-                  >
-                    <span>Sign In</span>
-                    <ChevronDown className="w-3.5 h-3.5 text-emerald-600" />
-                  </button>
-
-                  {signInDropdownOpen && (
-                    <div className="absolute right-0 mt-2 w-56 bg-white/95 backdrop-blur-md rounded-2xl shadow-xl border border-emerald-200 py-2 z-50 text-xs">
-                      <div className="px-3 py-1 text-[10px] uppercase font-extrabold tracking-wider text-emerald-700">
-                        Select Portal
-                      </div>
-                      <Link
-                        to="/login/customer"
-                        onClick={() => setSignInDropdownOpen(false)}
-                        className="flex items-center space-x-2.5 px-3.5 py-2 hover:bg-emerald-50 text-[#172033] font-semibold"
-                      >
-                        <User className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <div>
-                          <div className="font-bold text-xs">Customer Login</div>
-                          <div className="text-[10px] text-[#475569]">Homeowners & Clients</div>
-                        </div>
-                      </Link>
-                      <Link
-                        to="/login/provider"
-                        onClick={() => setSignInDropdownOpen(false)}
-                        className="flex items-center space-x-2.5 px-3.5 py-2 hover:bg-sky-50 text-[#172033] font-semibold"
-                      >
-                        <Wrench className="w-4 h-4 text-sky-600 shrink-0" />
-                        <div>
-                          <div className="font-bold text-xs">Provider Login</div>
-                          <div className="text-[10px] text-[#475569]">Trades & Professionals</div>
-                        </div>
-                      </Link>
-                      <div className="border-t border-emerald-100 my-1"></div>
-                      <Link
-                        to="/login/admin"
-                        onClick={() => setSignInDropdownOpen(false)}
-                        className="flex items-center space-x-2.5 px-3.5 py-1.5 hover:bg-teal-50 text-teal-800 font-bold"
-                      >
-                        <Lock className="w-3.5 h-3.5 text-teal-600 shrink-0" />
-                        <span className="text-xs">Admin Staff Login</span>
-                      </Link>
-                    </div>
-                  )}
-                </div>
-
-                {/* 2 & 4: Separate Register Direct Dropdown */}
-                <div className="relative" ref={registerRef}>
-                  <button
-                    onClick={() => {
-                      setRegisterDropdownOpen(!registerDropdownOpen);
-                      setSignInDropdownOpen(false);
-                    }}
-                    className="flex items-center space-x-1.5 px-3.5 py-2 text-xs font-bold btn-primary rounded-xl shadow-xs cursor-pointer"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>Register</span>
-                    <ChevronDown className="w-3.5 h-3.5 text-white/80" />
-                  </button>
-
-                  {registerDropdownOpen && (
-                    <div className="absolute right-0 mt-2 w-56 bg-white/95 backdrop-blur-md rounded-2xl shadow-xl border border-emerald-200 py-2 z-50 text-xs">
-                      <div className="px-3 py-1 text-[10px] uppercase font-extrabold tracking-wider text-emerald-700">
-                        Create Account
-                      </div>
-                      <Link
-                        to="/register/customer"
-                        onClick={() => setRegisterDropdownOpen(false)}
-                        className="flex items-center space-x-2.5 px-3.5 py-2 hover:bg-emerald-50 text-[#172033] font-semibold"
-                      >
-                        <UserPlus className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <div>
-                          <div className="font-bold text-xs">Customer Register</div>
-                          <div className="text-[10px] text-[#475569]">New client account</div>
-                        </div>
-                      </Link>
-                      <Link
-                        to="/register/provider"
-                        onClick={() => setRegisterDropdownOpen(false)}
-                        className="flex items-center space-x-2.5 px-3.5 py-2 hover:bg-sky-50 text-[#172033] font-semibold"
-                      >
-                        <Wrench className="w-4 h-4 text-sky-600 shrink-0" />
-                        <div>
-                          <div className="font-bold text-xs">Provider Register</div>
-                          <div className="text-[10px] text-[#475569]">Register skilled trade</div>
-                        </div>
-                      </Link>
-                    </div>
-                  )}
-                </div>
+                <Link
+                  to="/login/customer"
+                  className="flex items-center space-x-1.5 px-3.5 py-2 text-xs font-bold text-[#172033] hover:bg-emerald-50 border border-emerald-200/70 rounded-xl transition-all bg-white/75"
+                >
+                  <LogIn className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Sign In</span>
+                </Link>
+                <Link
+                  to="/register/customer"
+                  className="flex items-center space-x-1.5 px-3.5 py-2 text-xs font-bold btn-primary rounded-xl shadow-xs"
+                >
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Register</span>
+                </Link>
               </div>
             )}
           </div>
@@ -309,52 +243,65 @@ const Navbar = () => {
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="md:hidden bg-white border-b border-[#e2e8f0] px-4 pt-3 pb-5 space-y-2 shadow-md">
-          <Link
-            to="/"
-            onClick={() => setMobileMenuOpen(false)}
-            className="block px-3 py-2 rounded-xl text-sm font-semibold text-[#172033] hover:bg-slate-50"
-          >
-            Home
-          </Link>
-          {isUserLoggedIn && isProvider && (
+          {(!isUserLoggedIn || (!isProvider && !isAdmin)) && (
             <Link
-              to="/provider-dashboard"
+              to="/"
               onClick={() => setMobileMenuOpen(false)}
               className="block px-3 py-2 rounded-xl text-sm font-semibold text-[#172033] hover:bg-slate-50"
             >
-              Provider Dashboard
+              Home
             </Link>
           )}
-          {isUserLoggedIn && (
-            <Link
-              to={isProvider ? "/job-queue" : "/bookings"}
-              onClick={() => setMobileMenuOpen(false)}
-              className="block px-3 py-2 rounded-xl text-sm font-semibold text-[#172033] hover:bg-slate-50"
-            >
-              {isProvider ? 'Job Queue' : 'My Bookings'}
-            </Link>
+          {isUserLoggedIn && isProvider && (
+            <>
+              <Link
+                to="/provider-dashboard"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block px-3 py-2 rounded-xl text-sm font-semibold text-[#172033] hover:bg-slate-50"
+              >
+                Provider Dashboard
+              </Link>
+              <Link
+                to="/job-queue"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block px-3 py-2 rounded-xl text-sm font-semibold text-[#172033] hover:bg-slate-50"
+              >
+                Job Queue
+              </Link>
+            </>
           )}
           {isUserLoggedIn && !isProvider && !isAdmin && (
+            <>
+              <Link
+                to="/bookings"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block px-3 py-2 rounded-xl text-sm font-semibold text-[#172033] hover:bg-slate-50"
+              >
+                My Bookings
+              </Link>
+              <Link
+                to="/profile"
+                onClick={() => setMobileMenuOpen(false)}
+                className="block px-3 py-2 rounded-xl text-sm font-semibold text-[#172033] hover:bg-slate-50"
+              >
+                My Profile
+              </Link>
+            </>
+          )}
+          {(!isUserLoggedIn || (!isProvider && !isAdmin)) && (
             <Link
-              to="/profile"
+              to="/providers"
               onClick={() => setMobileMenuOpen(false)}
               className="block px-3 py-2 rounded-xl text-sm font-semibold text-[#172033] hover:bg-slate-50"
             >
-              My Profile
+              Find Services
             </Link>
           )}
-          <Link
-            to="/providers"
-            onClick={() => setMobileMenuOpen(false)}
-            className="block px-3 py-2 rounded-xl text-sm font-semibold text-[#172033] hover:bg-slate-50"
-          >
-            Find Services
-          </Link>
           {isUserLoggedIn && isAdmin && (
             <Link
               to="/admin"
               onClick={() => setMobileMenuOpen(false)}
-              className="block px-3 py-2 rounded-xl text-sm font-semibold text-purple-700 hover:bg-purple-50"
+              className="block px-3 py-2 rounded-xl text-sm font-semibold text-teal-700 hover:bg-teal-50"
             >
               Admin Console
             </Link>
@@ -375,57 +322,21 @@ const Navbar = () => {
                 </button>
               </div>
             ) : (
-              <div className="space-y-3 pt-2">
-                <div className="text-[10px] uppercase font-extrabold tracking-wider text-[#475569]">
-                  Sign In to Your Account
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Link
-                    to="/login/customer"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="text-center py-2 px-2 text-xs font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-xl"
-                  >
-                    Customer Login
-                  </Link>
-                  <Link
-                    to="/login/provider"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="text-center py-2 px-2 text-xs font-bold text-slate-800 bg-slate-100 border border-slate-200 rounded-xl"
-                  >
-                    Provider Login
-                  </Link>
-                </div>
-
-                <div className="text-[10px] uppercase font-extrabold tracking-wider text-[#475569] pt-1">
-                  New to TrustNear? Register
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <Link
-                    to="/register/customer"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="text-center py-2 px-2 text-xs font-bold btn-secondary rounded-xl"
-                  >
-                    Customer Register
-                  </Link>
-                  <Link
-                    to="/register/provider"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="text-center py-2 px-2 text-xs font-bold btn-primary rounded-xl"
-                  >
-                    Provider Register
-                  </Link>
-                </div>
-
-                <div className="pt-2 border-t border-[#e2e8f0] flex justify-center">
-                  <Link
-                    to="/login/admin"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="text-center text-xs font-bold text-purple-700 hover:text-purple-900 flex items-center space-x-1"
-                  >
-                    <Lock className="w-3.5 h-3.5 text-purple-600" />
-                    <span>Staff / Admin Login →</span>
-                  </Link>
-                </div>
+              <div className="grid grid-cols-2 gap-2 pt-2">
+                <Link
+                  to="/login/customer"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="text-center py-2 px-2 text-xs font-bold btn-secondary rounded-xl"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  to="/register/customer"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="text-center py-2 px-2 text-xs font-bold btn-primary rounded-xl"
+                >
+                  Customer Register
+                </Link>
               </div>
             )}
           </div>

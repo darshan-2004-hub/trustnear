@@ -7,10 +7,10 @@ const api = axios.create({
   },
 });
 
-// Interceptor: Attach JWT Bearer token if available
+// Interceptor: Attach JWT Bearer token from per-tab sessionStorage if available
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('trustnear_token');
+    const token = sessionStorage.getItem('trustnear_token');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -25,9 +25,9 @@ api.interceptors.response.use(
   (error) => {
     if (error.response && error.response.status === 401) {
       // Clear token if expired or invalid
-      if (localStorage.getItem('trustnear_token')) {
-        localStorage.removeItem('trustnear_token');
-        localStorage.removeItem('trustnear_user');
+      if (sessionStorage.getItem('trustnear_token')) {
+        sessionStorage.removeItem('trustnear_token');
+        sessionStorage.removeItem('trustnear_user');
         window.location.href = '/login';
       }
     }

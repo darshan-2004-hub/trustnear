@@ -107,7 +107,7 @@ const CustomerProfile = () => {
       if (res.data?.success) {
         setProfileSuccess('Profile details updated successfully.');
         if (res.data.user) {
-          localStorage.setItem('trustnear_user', JSON.stringify(res.data.user));
+          sessionStorage.setItem('trustnear_user', JSON.stringify(res.data.user));
         }
         setTimeout(() => setProfileSuccess(''), 4000);
       } else {

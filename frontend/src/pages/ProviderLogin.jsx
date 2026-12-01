@@ -27,7 +27,7 @@ const ProviderLogin = () => {
   const [submitting, setSubmitting] = useState(false);
   const [loginSuccess, setLoginSuccess] = useState(false);
 
-  const { login, logout } = useAuth();
+  const { persistSession, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -82,21 +82,19 @@ const ProviderLogin = () => {
           return;
         }
 
-        // 3. Complete authentication in AuthContext
-        await login(email.trim().toLowerCase(), password);
+        // 3. Commit authenticated provider session directly (no duplicate login call or artificial delay)
+        persistSession(verifyRes.data.token, loggedUser);
         setLoginSuccess(true);
 
         const fromPath =
           location.state?.from?.pathname ||
           (typeof location.state?.from === 'string' ? location.state.from : null);
 
-        setTimeout(() => {
-          if (fromPath && fromPath !== '/login' && fromPath !== '/auth') {
-            navigate(fromPath, { replace: true });
-          } else {
-            navigate('/provider-dashboard', { replace: true });
-          }
-        }, 800);
+        if (fromPath && fromPath !== '/login' && fromPath !== '/auth') {
+          navigate(fromPath, { replace: true });
+        } else {
+          navigate('/provider-dashboard', { replace: true });
+        }
       } else {
         setServerError(verifyRes.data?.message || 'Invalid email or password.');
       }

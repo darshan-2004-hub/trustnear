@@ -56,6 +56,8 @@ const Bookings = () => {
   const [noShowLoading, setNoShowLoading] = useState(false);
   const [noShowError, setNoShowError] = useState('');
   const [actionLoading, setActionLoading] = useState(null);
+  const [arrivalLoading, setArrivalLoading] = useState(null);
+  const [arrivalFeedback, setArrivalFeedback] = useState({});
   const [toastNotification, setToastNotification] = useState(null);
   const [selectedPaymentBooking, setSelectedPaymentBooking] = useState(null);
   const socketRef = useRef(null);
@@ -196,6 +198,84 @@ const Bookings = () => {
       setActionLoading(null);
       setCancellationBooking(null);
     }
+  };
+
+  const handleVerifyArrival = (bookingId) => {
+    setArrivalFeedback((prev) => ({ ...prev, [bookingId]: null }));
+
+    if (!navigator.geolocation) {
+      setArrivalFeedback((prev) => ({
+        ...prev,
+        [bookingId]: { success: false, message: 'Location services are not supported by your browser.' }
+      }));
+      return;
+    }
+
+    setArrivalLoading(bookingId);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const { latitude, longitude, accuracy } = pos.coords;
+        if (
+          typeof latitude !== 'number' || typeof longitude !== 'number' ||
+          Number.isNaN(latitude) || Number.isNaN(longitude)
+        ) {
+          setArrivalLoading(null);
+          setArrivalFeedback((prev) => ({
+            ...prev,
+            [bookingId]: { success: false, message: 'Inaccurate or invalid GPS coordinates received.' }
+          }));
+          return;
+        }
+
+        try {
+          const res = await api.post(`/bookings/${bookingId}/verify-arrival`, {
+            latitude,
+            longitude,
+            accuracy
+          });
+          const av = res.data?.arrival_verification;
+          setBookings((prev) =>
+            prev.map((b) => (b.id === bookingId ? { ...b, arrival_verification: av } : b))
+          );
+          setArrivalFeedback((prev) => ({
+            ...prev,
+            [bookingId]: { success: true, message: res.data?.message || 'Arrival verified.' }
+          }));
+        } catch (err) {
+          const av = err.response?.data?.arrival_verification;
+          if (av) {
+            setBookings((prev) =>
+              prev.map((b) => (b.id === bookingId ? { ...b, arrival_verification: av } : b))
+            );
+          }
+          setArrivalFeedback((prev) => ({
+            ...prev,
+            [bookingId]: {
+              success: false,
+              message: err.response?.data?.message || 'Arrival verification failed.'
+            }
+          }));
+        } finally {
+          setArrivalLoading(null);
+        }
+      },
+      (geoErr) => {
+        setArrivalLoading(null);
+        let msg = 'Unable to retrieve your current GPS location.';
+        if (geoErr.code === 1) {
+          msg = 'Location permission denied. Please allow browser location access to verify arrival.';
+        } else if (geoErr.code === 2) {
+          msg = 'GPS location is currently unavailable. Please ensure location services are enabled.';
+        } else if (geoErr.code === 3) {
+          msg = 'Location request timed out. Please try again.';
+        }
+        setArrivalFeedback((prev) => ({
+          ...prev,
+          [bookingId]: { success: false, message: msg }
+        }));
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
   };
 
   const handleReportNoShow = async (e) => {
@@ -584,13 +664,56 @@ const Bookings = () => {
                           )}
 
                           {isProvider && b.status === 'accepted' && (
-                            <button
-                              onClick={() => handleStatusUpdate(b.id, 'in_progress')}
-                              disabled={actionLoading === b.id}
-                              className="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 font-bold text-xs cursor-pointer"
+                            <>
+                              {b.arrival_verification?.is_verified ? (
+                                <span
+                                  className="px-2.5 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-xs inline-flex items-center space-x-1"
+                                  title="GPS Arrival Verified"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>
+                                    Arrival Verified
+                                    {b.arrival_verification.distance_meters != null
+                                      ? ` (${Math.round(b.arrival_verification.distance_meters)}m)`
+                                      : ''}
+                                  </span>
+                                </span>
+                              ) : (
+                                <button
+                                  onClick={() => handleVerifyArrival(b.id)}
+                                  disabled={arrivalLoading === b.id}
+                                  className="px-3 py-1.5 rounded-xl bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 font-bold text-xs inline-flex items-center space-x-1 cursor-pointer disabled:opacity-50"
+                                  title="Verify GPS arrival at customer location"
+                                >
+                                  <MapPin className="w-3.5 h-3.5" />
+                                  <span>{arrivalLoading === b.id ? 'Checking GPS...' : 'Verify Arrival'}</span>
+                                </button>
+                              )}
+                              <button
+                                onClick={() => handleStatusUpdate(b.id, 'in_progress')}
+                                disabled={actionLoading === b.id}
+                                className="px-3 py-1.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-200 hover:bg-blue-100 font-bold text-xs cursor-pointer"
+                              >
+                                Start Job
+                              </button>
+                            </>
+                          )}
+
+                          {isProvider && arrivalFeedback[b.id] && (
+                            <div
+                              className={`w-full mt-2 px-3 py-2 rounded-xl text-[11px] font-medium border flex items-center space-x-1.5 ${
+                                arrivalFeedback[b.id].success
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                  : 'bg-rose-50 text-rose-700 border-rose-200'
+                              }`}
                             >
-                              Start Job
-                            </button>
+                              {arrivalFeedback[b.id].success ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                              ) : (
+                                <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>{arrivalFeedback[b.id].message}</span>
+                            </div>
                           )}
 
                           {isProvider && b.status === 'in_progress' && (

@@ -367,7 +367,7 @@ const ProviderDashboard = () => {
               <RefreshCw className="w-4 h-4" />
             </button>
             <Link
-              to="/bookings"
+              to="/job-queue"
               className="btn-primary flex-1 md:flex-none px-4 py-2.5 text-xs font-bold flex items-center justify-center space-x-2 shadow-sm rounded-xl cursor-pointer"
             >
               <Calendar className="w-4 h-4" />
@@ -958,7 +958,7 @@ const ProviderDashboard = () => {
             <div className="pt-4 border-t border-[#e2e8f0] mt-4 flex items-center justify-between text-xs">
               <span className="text-[#475569] text-[11px]">Filtered for authentic verified customers only</span>
               <Link 
-                to="/bookings" 
+                to="/job-queue" 
                 className="text-xs font-bold text-blue-600 hover:text-blue-800 transition-colors flex items-center space-x-1"
               >
                 <span>View Job Queue</span>

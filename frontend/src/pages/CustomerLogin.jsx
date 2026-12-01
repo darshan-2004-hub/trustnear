@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import {
   User,
@@ -26,7 +25,7 @@ const CustomerLogin = () => {
   const [submitting, setSubmitting] = useState(false);
   const [loginSuccess, setLoginSuccess] = useState(false);
 
-  const { login, logout } = useAuth();
+  const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -58,29 +57,10 @@ const CustomerLogin = () => {
     setSubmitting(true);
 
     try {
-      const verifyRes = await api.post('/auth/login', {
-        email: email.trim().toLowerCase(),
-        password: password,
-      });
+      const result = await login(email.trim().toLowerCase(), password);
 
-      if (verifyRes.data?.success) {
-        const loggedUser = verifyRes.data.user;
-
-        // Role Boundary Guard: reject non-customers
-        if (loggedUser?.role !== 'customer') {
-          logout();
-          const userRoleLabel =
-            loggedUser?.role === 'provider' ? 'Service Provider' : 'Platform Administrator';
-          setRoleMismatchError(
-            `This account is registered as a ${userRoleLabel}. Please use the dedicated ${
-              loggedUser?.role === 'provider' ? 'Provider Sign In' : 'Staff Login'
-            } portal.`
-          );
-          setSubmitting(false);
-          return;
-        }
-
-        await login(email.trim().toLowerCase(), password);
+      if (result?.success) {
+        const loggedUser = result.user;
         setLoginSuccess(true);
 
         const returnToBooking = location.state?.returnToBooking;
@@ -89,17 +69,19 @@ const CustomerLogin = () => {
           location.state?.from?.pathname ||
           (typeof location.state?.from === 'string' ? location.state.from : null);
 
-        setTimeout(() => {
-          if (returnToBooking && bookProviderId) {
-            navigate(`/provider/${bookProviderId}?book=true`, { replace: true });
-          } else if (fromPath && fromPath !== '/login' && fromPath !== '/auth') {
-            navigate(fromPath, { replace: true });
-          } else {
-            navigate('/', { replace: true });
-          }
-        }, 800);
+        if (loggedUser?.role === 'admin') {
+          navigate('/admin', { replace: true });
+        } else if (loggedUser?.role === 'provider') {
+          navigate('/provider-dashboard', { replace: true });
+        } else if (returnToBooking && bookProviderId) {
+          navigate(`/provider/${bookProviderId}?book=true`, { replace: true });
+        } else if (fromPath && fromPath !== '/login' && fromPath !== '/auth') {
+          navigate(fromPath, { replace: true });
+        } else {
+          navigate('/', { replace: true });
+        }
       } else {
-        setServerError(verifyRes.data?.message || 'Invalid email or password.');
+        setServerError(result?.message || 'Invalid email or password.');
       }
     } catch (err) {
       setServerError(

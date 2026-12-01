@@ -22,7 +22,28 @@ const ProtectedRoute = ({ children, adminOnly = false }) => {
   const { user, loading } = useAuth();
   if (loading) return null;
   if (!user) return <Navigate to={adminOnly ? "/login/admin" : "/auth"} replace />;
-  if (adminOnly && user.role !== 'admin') return <Navigate to="/" replace />;
+  if (adminOnly && user.role !== 'admin') {
+    return <Navigate to={user.role === 'provider' ? "/provider-dashboard" : "/bookings"} replace />;
+  }
+  return children;
+};
+
+// Route guard specifically for customers (blocks providers & admins)
+const CustomerRoute = ({ children }) => {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (!user) return <Navigate to="/auth" replace />;
+  if (user.role === 'provider') return <Navigate to="/provider-dashboard" replace />;
+  if (user.role === 'admin') return <Navigate to="/admin" replace />;
+  return children;
+};
+
+// Route guard for public + customer discovery pages (blocks providers & admins from customer discovery)
+const DiscoveryRoute = ({ children }) => {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (user?.role === 'provider') return <Navigate to="/provider-dashboard" replace />;
+  if (user?.role === 'admin') return <Navigate to="/admin" replace />;
   return children;
 };
 
@@ -30,7 +51,8 @@ const ProtectedRoute = ({ children, adminOnly = false }) => {
 const ProviderRoute = ({ children }) => {
   const { user, loading } = useAuth();
   if (loading) return null;
-  if (!user) return <Navigate to="/auth" replace />;
+  if (!user) return <Navigate to="/login/provider" replace />;
+  if (user.role === 'admin') return <Navigate to="/admin" replace />;
   if (user.role !== 'provider') return <Navigate to="/bookings" replace />;
   return children;
 };
@@ -56,15 +78,15 @@ function App() {
           <main className="flex-1">
             <Routes>
               <Route path="/" element={<Home />} />
-              <Route path="/providers" element={<SearchProviders />} />
-              <Route path="/search" element={<SearchProviders />} />
-              <Route path="/provider/:id" element={<ProviderDetail />} />
+              <Route path="/providers" element={<DiscoveryRoute><SearchProviders /></DiscoveryRoute>} />
+              <Route path="/search" element={<DiscoveryRoute><SearchProviders /></DiscoveryRoute>} />
+              <Route path="/provider/:id" element={<DiscoveryRoute><ProviderDetail /></DiscoveryRoute>} />
               <Route 
                 path="/profile" 
                 element={
-                  <ProtectedRoute>
+                  <CustomerRoute>
                     <CustomerProfile />
-                  </ProtectedRoute>
+                  </CustomerRoute>
                 } 
               />
               <Route path="/auth" element={<AuthPortal />} />
@@ -96,17 +118,17 @@ function App() {
               <Route 
                 path="/job-queue" 
                 element={
-                  <ProtectedRoute>
+                  <ProviderRoute>
                     <Bookings />
-                  </ProtectedRoute>
+                  </ProviderRoute>
                 } 
               />
               <Route 
                 path="/bookings" 
                 element={
-                  <ProtectedRoute>
+                  <CustomerRoute>
                     <Bookings />
-                  </ProtectedRoute>
+                  </CustomerRoute>
                 } 
               />
               <Route 

@@ -1,24 +1,30 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import api from '../services/api';
 
 const AuthContext = createContext();
 
 export const AuthProvider = ({ children }) => {
-  // Read saved token & user immediately from localStorage to prevent auth lag
-  const [token, setToken] = useState(() => localStorage.getItem('trustnear_token') || null);
+  // Read saved token & user from per-tab sessionStorage so multi-tab sessions don't overwrite each other
+  const [token, setToken] = useState(() => sessionStorage.getItem('trustnear_token') || null);
   const [user, setUser] = useState(() => {
     try {
-      const savedUser = localStorage.getItem('trustnear_user');
+      const savedUser = sessionStorage.getItem('trustnear_user');
       return savedUser ? JSON.parse(savedUser) : null;
     } catch {
       return null;
     }
   });
   const [loading, setLoading] = useState(true);
+  const skipNextVerifyRef = useRef(false);
 
   useEffect(() => {
     const fetchCurrentUser = async () => {
-      const storedToken = localStorage.getItem('trustnear_token');
+      if (skipNextVerifyRef.current) {
+        skipNextVerifyRef.current = false;
+        setLoading(false);
+        return;
+      }
+      const storedToken = sessionStorage.getItem('trustnear_token');
       if (!storedToken) {
         setLoading(false);
         return;
@@ -27,7 +33,7 @@ export const AuthProvider = ({ children }) => {
         const response = await api.get('/auth/me');
         if (response.data?.success && response.data.user) {
           setUser(response.data.user);
-          localStorage.setItem('trustnear_user', JSON.stringify(response.data.user));
+          sessionStorage.setItem('trustnear_user', JSON.stringify(response.data.user));
         }
       } catch (err) {
         console.error('Failed to verify token:', err);
@@ -43,15 +49,21 @@ export const AuthProvider = ({ children }) => {
     fetchCurrentUser();
   }, [token]);
 
+  const persistSession = (newToken, newUser) => {
+    skipNextVerifyRef.current = true;
+    sessionStorage.setItem('trustnear_token', newToken);
+    sessionStorage.setItem('trustnear_user', JSON.stringify(newUser));
+    setToken(newToken);
+    setUser(newUser);
+    setLoading(false);
+  };
+
   const login = async (email, password) => {
     const response = await api.post('/auth/login', { email, password });
     if (response.data?.success) {
-      const { token, user } = response.data;
-      localStorage.setItem('trustnear_token', token);
-      localStorage.setItem('trustnear_user', JSON.stringify(user));
-      setToken(token);
-      setUser(user);
-      return { success: true, user };
+      const { token: newToken, user: newUser } = response.data;
+      persistSession(newToken, newUser);
+      return { success: true, user: newUser };
     }
     return { success: false, message: response.data?.message || 'Login failed.' };
   };
@@ -59,19 +71,16 @@ export const AuthProvider = ({ children }) => {
   const register = async (registrationData) => {
     const response = await api.post('/auth/register', registrationData);
     if (response.data?.success) {
-      const { token, user } = response.data;
-      localStorage.setItem('trustnear_token', token);
-      localStorage.setItem('trustnear_user', JSON.stringify(user));
-      setToken(token);
-      setUser(user);
-      return { success: true, user };
+      const { token: newToken, user: newUser } = response.data;
+      persistSession(newToken, newUser);
+      return { success: true, user: newUser };
     }
     return { success: false, message: response.data?.message || 'Registration failed.' };
   };
 
   const logout = () => {
-    localStorage.removeItem('trustnear_token');
-    localStorage.removeItem('trustnear_user');
+    sessionStorage.removeItem('trustnear_token');
+    sessionStorage.removeItem('trustnear_user');
     setToken(null);
     setUser(null);
   };
@@ -80,7 +89,7 @@ export const AuthProvider = ({ children }) => {
   const isAuthenticated = Boolean(user);
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, register, logout, isAuthenticated }}>
+    <AuthContext.Provider value={{ user, token, loading, login, register, logout, persistSession, isAuthenticated }}>
       {children}
     </AuthContext.Provider>
   );

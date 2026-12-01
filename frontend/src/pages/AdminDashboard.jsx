@@ -7,6 +7,7 @@ import AdminReviews from '../components/AdminReviews';
 import AdminNoShows from '../components/AdminNoShows';
 import AdminAuditLogs from '../components/AdminAuditLogs';
 import AdminPayments from '../components/AdminPayments';
+import AdminArrivalMonitoring from '../components/AdminArrivalMonitoring';
 import { 
   Users, 
   Briefcase, 
@@ -254,6 +255,17 @@ const AdminDashboard = () => {
             }`}
           >
             Payments
+          </button>
+
+          <button
+            onClick={() => setActiveTab('arrivals')}
+            className={`px-3.5 py-1.5 rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === 'arrivals'
+                ? 'bg-gradient-to-r from-emerald-600 to-sky-600 text-white font-bold shadow-xs'
+                : 'text-[#475569] hover:text-emerald-800 hover:bg-emerald-50/80'
+            }`}
+          >
+            Arrival Verification
           </button>
         </div>
 
@@ -569,6 +581,10 @@ const AdminDashboard = () => {
         {/* TAB 9: PAYMENT MANAGEMENT */}
         {activeTab === 'payments' && (
           <AdminPayments />
+        )}
+
+        {activeTab === 'arrivals' && (
+          <AdminArrivalMonitoring />
         )}
 
       </div>

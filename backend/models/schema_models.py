@@ -372,6 +372,44 @@ class Payment(db.Model):
         }
 
 
+class ArrivalVerification(db.Model):
+    """
+    Stores booking-specific GPS arrival verification attempts by the assigned provider.
+    Raw coordinates are stored for backend/admin auditing and never exposed publicly.
+    """
+    __tablename__ = 'arrival_verifications'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    booking_id = db.Column(db.Integer, db.ForeignKey('bookings.id', ondelete='CASCADE'), unique=True, nullable=False)
+    provider_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    provider_latitude = db.Column(db.Numeric(10, 8), nullable=True)
+    provider_longitude = db.Column(db.Numeric(11, 8), nullable=True)
+    service_latitude = db.Column(db.Numeric(10, 8), nullable=True)
+    service_longitude = db.Column(db.Numeric(11, 8), nullable=True)
+    distance_meters = db.Column(db.Float, nullable=True)
+    threshold_meters = db.Column(db.Float, nullable=False, default=500.0)
+    verification_status = db.Column(db.String(40), nullable=False, default='not_verified')
+    is_verified = db.Column(db.Boolean, nullable=False, default=False)
+    notes = db.Column(db.String(255), nullable=True)
+    verified_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    booking = db.relationship('Booking', backref=db.backref('arrival_verification', uselist=False))
+    provider = db.relationship('User', foreign_keys=[provider_id])
+
+    def to_public_summary(self):
+        """Safe summary without exposing raw GPS coordinates."""
+        return {
+            "is_verified": self.is_verified,
+            "verification_status": self.verification_status,
+            "distance_meters": round(self.distance_meters, 1) if self.distance_meters is not None else None,
+            "threshold_meters": self.threshold_meters,
+            "verified_at": self.verified_at.isoformat() if self.verified_at else None,
+            "notes": self.notes,
+        }
+
+
 def run_db_migrations(app):
     """
     Safe, backward-compatible, idempotent schema migration.

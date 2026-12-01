@@ -383,15 +383,9 @@ const Home = () => {
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs">
-              <Link to="/login/customer" className="hover:text-emerald-700 transition-colors">Customer Login</Link>
+              <Link to="/login/customer" className="hover:text-emerald-700 transition-colors font-medium">Customer Login</Link>
               <span className="text-slate-300">•</span>
-              <Link to="/register/customer" className="hover:text-emerald-700 transition-colors">Customer Register</Link>
-              <span className="text-slate-300">•</span>
-              <Link to="/login/provider" className="hover:text-sky-700 transition-colors">Provider Login</Link>
-              <span className="text-slate-300">•</span>
-              <Link to="/register/provider" className="hover:text-sky-700 transition-colors">Provider Register</Link>
-              <span className="text-slate-300">•</span>
-              <Link to="/login/admin" className="text-teal-700 hover:text-teal-900 transition-colors font-medium">Admin Staff</Link>
+              <Link to="/register/customer" className="hover:text-emerald-700 transition-colors font-medium">Customer Register</Link>
             </div>
 
             <p>© TrustNear Autonomous Local Discovery</p>
