@@ -410,6 +410,63 @@ class ArrivalVerification(db.Model):
         }
 
 
+class BookingCompletionRecord(db.Model):
+    """
+    Booking-specific service completion evidence and customer OTP confirmation.
+    Linked 1-to-1 with a Booking; never exposes OTP hash in serialized output.
+    """
+    __tablename__ = 'booking_completion_records'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    booking_id = db.Column(db.Integer, db.ForeignKey('bookings.id', ondelete='CASCADE'), unique=True, nullable=False)
+    provider_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    customer_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    evidence_image_url = db.Column(db.String(255), nullable=False)
+    completion_description = db.Column(db.Text, nullable=False)
+    evidence_submitted_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    otp_hash = db.Column(db.String(255), nullable=True)
+    otp_encrypted = db.Column(db.Text, nullable=True)
+    otp_expires_at = db.Column(db.DateTime, nullable=True)
+    otp_attempts = db.Column(db.Integer, nullable=False, default=0)
+    otp_max_attempts = db.Column(db.Integer, nullable=False, default=5)
+    otp_resend_count = db.Column(db.Integer, nullable=False, default=0)
+    otp_max_resends = db.Column(db.Integer, nullable=False, default=3)
+    otp_last_sent_at = db.Column(db.DateTime, nullable=True)
+    otp_delivery_status = db.Column(db.String(40), nullable=False, default='delivery_unavailable')
+    otp_delivery_error = db.Column(db.String(255), nullable=True)
+
+    customer_confirmed = db.Column(db.Boolean, nullable=False, default=False)
+    customer_confirmed_at = db.Column(db.DateTime, nullable=True)
+    confirmed_by_customer_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    booking = db.relationship('Booking', backref=db.backref('completion_record', uselist=False, cascade='all, delete-orphan'))
+    provider = db.relationship('User', foreign_keys=[provider_id])
+    customer = db.relationship('User', foreign_keys=[customer_id])
+
+    def to_public_summary(self):
+        """Serialize completion evidence & confirmation state without exposing otp_hash."""
+        return {
+            "id": self.id,
+            "booking_id": self.booking_id,
+            "evidence_image_url": self.evidence_image_url,
+            "completion_description": self.completion_description,
+            "evidence_submitted_at": self.evidence_submitted_at.isoformat() if self.evidence_submitted_at else None,
+            "otp_expires_at": self.otp_expires_at.isoformat() if self.otp_expires_at else None,
+            "otp_attempts": self.otp_attempts,
+            "otp_max_attempts": self.otp_max_attempts,
+            "otp_resend_count": self.otp_resend_count,
+            "otp_max_resends": self.otp_max_resends,
+            "otp_delivery_status": self.otp_delivery_status,
+            "otp_delivery_error": self.otp_delivery_error,
+            "customer_confirmed": self.customer_confirmed,
+            "customer_confirmed_at": self.customer_confirmed_at.isoformat() if self.customer_confirmed_at else None,
+        }
+
+
 def run_db_migrations(app):
     """
     Safe, backward-compatible, idempotent schema migration.
@@ -482,5 +539,17 @@ def run_db_migrations(app):
                         print("[Migration] Added column 'moderation_reason' to reviews table.")
                     except Exception as e:
                         print(f"[Migration Notice] moderation_reason: {e}")
+
+            # Migrate booking_completion_records table
+            if 'booking_completion_records' in table_names:
+                bcr_cols = {col['name'] for col in inspector.get_columns('booking_completion_records')}
+                if 'otp_encrypted' not in bcr_cols:
+                    try:
+                        with db.engine.connect() as conn:
+                            conn.execute(text("ALTER TABLE booking_completion_records ADD COLUMN otp_encrypted TEXT NULL"))
+                            conn.commit()
+                        print("[Migration] Added column 'otp_encrypted' to booking_completion_records table.")
+                    except Exception as e:
+                        print(f"[Migration Notice] otp_encrypted: {e}")
         except Exception as e:
             print(f"[Migration Notice] Schema inspection: {e}")

@@ -487,6 +487,99 @@ const AdminBookings = () => {
                   </div>
                 )}
 
+                {/* GPS Arrival Verification */}
+                <div className="p-3 rounded-xl border border-[#e2e8f0] space-y-1">
+                  <span className="text-[10px] font-bold text-teal-700 uppercase block">GPS Arrival Verification</span>
+                  {bookingDetail.arrival_verification ? (
+                    <div className="grid grid-cols-3 gap-2 text-[11px] text-[#475569]">
+                      <div>
+                        <strong className="text-[#172033] block">Status</strong>
+                        {bookingDetail.arrival_verification.verification_status}
+                      </div>
+                      <div>
+                        <strong className="text-[#172033] block">Distance</strong>
+                        {bookingDetail.arrival_verification.distance_meters != null
+                          ? `${Math.round(bookingDetail.arrival_verification.distance_meters)}m`
+                          : '—'}
+                      </div>
+                      <div>
+                        <strong className="text-[#172033] block">Verified At</strong>
+                        {bookingDetail.arrival_verification.verified_at || '—'}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[#475569]">Not verified yet.</p>
+                  )}
+                </div>
+
+                {/* Completion Evidence & Customer OTP Confirmation */}
+                <div className="p-3 rounded-xl border border-[#e2e8f0] space-y-2">
+                  <span className="text-[10px] font-bold text-emerald-700 uppercase block">
+                    Completion Evidence & Customer OTP Confirmation
+                  </span>
+                  {bookingDetail.completion_evidence ? (
+                    <div className="flex items-start gap-3">
+                      <a
+                        href={`http://localhost:5000${bookingDetail.completion_evidence.evidence_image_url}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="shrink-0"
+                      >
+                        <img
+                          src={`http://localhost:5000${bookingDetail.completion_evidence.evidence_image_url}`}
+                          alt="Completion evidence"
+                          className="w-24 h-20 object-cover rounded-lg border border-[#e2e8f0]"
+                        />
+                      </a>
+                      <div className="space-y-1 text-[11px]">
+                        <p className="text-[#172033]">
+                          <strong>Description:</strong> {bookingDetail.completion_evidence.completion_description}
+                        </p>
+                        <p className="text-[#475569]">
+                          <strong>Evidence Submitted:</strong> {bookingDetail.completion_evidence.evidence_submitted_at || '—'}
+                        </p>
+                        <p className="text-[#475569]">
+                          <strong>Customer OTP Confirmation:</strong>{' '}
+                          {bookingDetail.completion_evidence.customer_confirmed
+                            ? `Confirmed at ${bookingDetail.completion_evidence.customer_confirmed_at}`
+                            : `Pending (${bookingDetail.completion_evidence.otp_delivery_status})`}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-[#475569]">No completion evidence submitted yet.</p>
+                  )}
+                </div>
+
+                {/* Payment Status (20/80) */}
+                <div className="p-3 rounded-xl border border-[#e2e8f0] space-y-1">
+                  <span className="text-[10px] font-bold text-[#475569] uppercase block">Payment Status (20/80)</span>
+                  {bookingDetail.payment ? (
+                    <p className="text-[11px] text-[#172033]">
+                      <strong className="uppercase">{bookingDetail.payment.payment_status}</strong> — Paid ₹{bookingDetail.payment.amount_paid} of ₹{bookingDetail.payment.total_amount} (Advance ₹{bookingDetail.payment.advance_amount}, Balance ₹{bookingDetail.payment.balance_amount})
+                    </p>
+                  ) : (
+                    <p className="text-[#475569]">No payment record yet.</p>
+                  )}
+                </div>
+
+                {/* Relevant Provider Portfolio (Showcase Only) */}
+                {bookingDetail.provider_portfolio && bookingDetail.provider_portfolio.length > 0 && (
+                  <div className="p-3 rounded-xl border border-[#e2e8f0] space-y-1.5">
+                    <span className="text-[10px] font-bold text-indigo-700 uppercase block">
+                      Provider Portfolio (Previous Work Showcase — Not Current Job Proof)
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      {bookingDetail.provider_portfolio.map((p) => (
+                        <div key={p.id} className="p-2 rounded-lg bg-slate-50 border border-[#e2e8f0] text-[11px]">
+                          <p className="font-bold text-[#172033] truncate">{p.title}</p>
+                          <p className="text-indigo-700 text-[10px]">{p.service_category}</p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 {/* Associated Review if any */}
                 {bookingDetail.review && (
                   <div className="p-3 rounded-xl bg-slate-50 border border-[#e2e8f0] space-y-1">

@@ -13,9 +13,11 @@ from routes.admin_routes import admin_bp
 from routes.payment_routes import payment_bp
 from sockets.chat_socket import register_chat_socket
 
-def create_app():
+def create_app(config_override=None):
     app = Flask(__name__)
     app.config.from_object(Config)
+    if config_override:
+        app.config.update(config_override)
 
     # Enable CORS for frontend integration
     CORS(app, resources={r"/api/*": {"origins": "*"}})
@@ -50,10 +52,15 @@ def create_app():
             'database': 'Connected to MySQL trustnear_db'
         }), 200
 
-    # Serve uploaded portfolio images
+    # Serve uploaded portfolio & booking completion evidence images
     @app.route('/api/uploads/portfolio/<path:filename>', methods=['GET'])
     def serve_portfolio_upload(filename):
         upload_dir = os.path.join(app.root_path, 'uploads', 'portfolio')
+        return send_from_directory(upload_dir, filename)
+
+    @app.route('/api/uploads/completion/<path:filename>', methods=['GET'])
+    def serve_completion_upload(filename):
+        upload_dir = os.path.join(app.root_path, 'uploads', 'completion')
         return send_from_directory(upload_dir, filename)
 
     return app, socketio

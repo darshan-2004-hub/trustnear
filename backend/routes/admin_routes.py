@@ -6,7 +6,7 @@ from sqlalchemy import or_, and_
 from sqlalchemy.orm import aliased
 from models.schema_models import (
     db, User, ProviderProfile, Booking, Review, TrustMetric,
-    ProviderNoShow, ProviderPortfolio, AdminAuditLog, log_admin_action, Payment, ArrivalVerification
+    ProviderNoShow, ProviderPortfolio, AdminAuditLog, log_admin_action, Payment, ArrivalVerification, BookingCompletionRecord
 )
 from routes.auth_routes import token_required
 from routes.provider_routes import calculate_provider_reliability
@@ -697,6 +697,13 @@ def get_admin_booking_detail(current_user, booking_id):
 
     review = Review.query.filter_by(booking_id=booking.id).first()
     no_shows = ProviderNoShow.query.filter_by(booking_id=booking.id).all()
+    portfolio_items = ProviderPortfolio.query.filter_by(
+        provider_id=booking.provider_id,
+        authorized_for_display=True
+    ).order_by(ProviderPortfolio.completion_date.desc()).limit(6).all()
+    arrival_verif = ArrivalVerification.query.filter_by(booking_id=booking.id).first()
+    completion_rec = BookingCompletionRecord.query.filter_by(booking_id=booking.id).first()
+    payment = Payment.query.filter_by(booking_id=booking.id).first()
     audit_logs = AdminAuditLog.query.filter_by(target_type='booking', target_id=booking.id)\
         .order_by(AdminAuditLog.created_at.desc()).all()
 
@@ -718,6 +725,10 @@ def get_admin_booking_detail(current_user, booking_id):
             'trade_category': prov_profile.service_category if prov_profile else None,
             'verification_status': prov_profile.verification_status if prov_profile else None
         },
+        'provider_portfolio': [p.to_dict() for p in portfolio_items],
+        'arrival_verification': arrival_verif.to_public_summary() if arrival_verif else None,
+        'completion_evidence': completion_rec.to_public_summary() if completion_rec else None,
+        'payment': payment.to_dict() if payment else None,
         'review': review.to_dict() if review else None,
         'no_show_reports': [ns.to_dict() for ns in no_shows],
         'audit_history': [al.to_dict() for al in audit_logs]

@@ -1,17 +1,29 @@
 import math
+import os
+import secrets
 from datetime import datetime, timezone, timedelta, time
 from flask import Blueprint, request, jsonify, current_app
+from werkzeug.security import generate_password_hash, check_password_hash
 from config import Config
 from models.schema_models import (
   db, User, Booking, ProviderProfile, Message,
-  ProviderAvailability, ProviderNoShow, ArrivalVerification
+  ProviderAvailability, ProviderNoShow, ArrivalVerification,
+  ProviderPortfolio, BookingCompletionRecord, Payment, Review
 )
 from routes.auth_routes import token_required
 from ml.recalculator import recalculate_provider_trust
+from utils.upload_helpers import validate_and_save_image
+from utils.email_service import send_completion_otp_email
+from utils.otp_crypto import encrypt_otp, decrypt_otp
 
 booking_bp = Blueprint('booking_bp', __name__)
 
 IST = timezone(timedelta(hours=5, minutes=30))
+COMPLETION_UPLOAD_DIR = os.path.join(
+  os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+  'uploads',
+  'completion'
+)
 
 
 def _haversine_meters(lat1, lon1, lat2, lon2):
@@ -233,6 +245,7 @@ def get_user_bookings(current_user):
     )
 
     arrival_verif = ArrivalVerification.query.filter_by(booking_id=booking.id).first()
+    completion_rec = BookingCompletionRecord.query.filter_by(booking_id=booking.id).first()
 
     bookings_data.append({
       'id': booking.id,
@@ -249,6 +262,7 @@ def get_user_bookings(current_user):
       'can_report_no_show': can_report_no_show,
       'no_show_status': no_show.status if no_show else None,
       'arrival_verification': arrival_verif.to_public_summary() if arrival_verif else None,
+      'completion_record': completion_rec.to_public_summary() if completion_rec else None,
       'unread_count': unread_count,
       'created_at': booking.created_at.isoformat(),
       'counterpart': {
@@ -305,6 +319,14 @@ def update_booking_status(current_user, booking_id):
 
   if new_status in ['accepted', 'in_progress', 'completed'] and current_user.id != booking.provider_id:
     return jsonify({'success': False, 'message': 'Only the service provider can accept, start, or complete this job.'}), 403
+
+  if new_status == 'completed':
+    completion_rec = BookingCompletionRecord.query.filter_by(booking_id=booking.id).first()
+    if not completion_rec or not completion_rec.customer_confirmed:
+      return jsonify({
+        'success': False,
+        'message': 'Submit completion evidence and complete customer OTP confirmation before marking this booking completed.'
+      }), 400
 
   try:
     booking.status = new_status
@@ -576,6 +598,340 @@ def verify_booking_arrival(current_user, booking_id):
       'arrival_verification': existing.to_public_summary()
     }), 400
 
+  except Exception as e:
+    db.session.rollback()
+    return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500
+
+
+@booking_bp.route('/<int:booking_id>/lifecycle', methods=['GET'])
+@token_required
+def get_booking_lifecycle(current_user, booking_id):
+  """
+  Returns the unified booking lifecycle view for a single booking ID,
+  connecting booking info, provider/customer details, previous portfolio
+  showcase, GPS arrival status, completion evidence, OTP confirmation,
+  payment, and review.
+  """
+  booking = Booking.query.get(booking_id)
+  if not booking:
+    return jsonify({'success': False, 'message': 'Booking not found.'}), 404
+
+  is_admin = current_user.role == 'admin'
+  if not is_admin and current_user.id not in [booking.customer_id, booking.provider_id]:
+    return jsonify({'success': False, 'message': 'Forbidden: You do not have access to this booking.'}), 403
+
+  cust = User.query.get(booking.customer_id)
+  prov = User.query.get(booking.provider_id)
+  prov_profile = ProviderProfile.query.filter_by(user_id=booking.provider_id).first()
+
+  portfolio_items = ProviderPortfolio.query.filter_by(
+    provider_id=booking.provider_id,
+    authorized_for_display=True
+  ).order_by(ProviderPortfolio.completion_date.desc()).limit(6).all()
+
+  arrival_verif = ArrivalVerification.query.filter_by(booking_id=booking.id).first()
+  completion_rec = BookingCompletionRecord.query.filter_by(booking_id=booking.id).first()
+  payment = Payment.query.filter_by(booking_id=booking.id).first()
+  review = Review.query.filter_by(booking_id=booking.id, is_deleted=False).first()
+
+  completion_payload = completion_rec.to_public_summary() if completion_rec else None
+  if (
+    completion_payload is not None
+    and current_user.role == 'customer'
+    and current_user.id == booking.customer_id
+    and not completion_rec.customer_confirmed
+    and completion_rec.otp_expires_at
+    and datetime.utcnow() <= completion_rec.otp_expires_at
+  ):
+    in_app_otp = decrypt_otp(completion_rec.otp_encrypted, current_app.config['SECRET_KEY'])
+    if in_app_otp:
+      completion_payload['in_app_otp'] = in_app_otp
+
+  contact_permitted = is_admin or booking.status in ['accepted', 'in_progress', 'completed']
+
+  return jsonify({
+    'success': True,
+    'booking': booking.to_dict(),
+    'customer': {
+      'id': cust.id if cust else None,
+      'full_name': cust.full_name if cust else 'Unknown',
+      'email': cust.email if (cust and contact_permitted) else None,
+      'phone': cust.phone if (cust and contact_permitted) else None,
+      'contact_permitted': contact_permitted,
+    },
+    'provider': {
+      'id': prov.id if prov else None,
+      'full_name': prov.full_name if prov else 'Unknown',
+      'email': prov.email if (prov and contact_permitted) else None,
+      'phone': prov.phone if (prov and contact_permitted) else None,
+      'contact_permitted': contact_permitted,
+      'service_category': prov_profile.service_category if prov_profile else booking.service_category,
+      'experience_years': prov_profile.experience_years if prov_profile else None,
+      'hourly_rate': float(prov_profile.hourly_rate) if (prov_profile and prov_profile.hourly_rate) else None,
+      'verification_status': prov_profile.verification_status if prov_profile else None,
+      'service_address': prov_profile.service_address if prov_profile else None,
+    },
+    'provider_portfolio': [p.to_dict() for p in portfolio_items],
+    'arrival_verification': arrival_verif.to_public_summary() if arrival_verif else None,
+    'completion_evidence': completion_payload,
+    'payment': payment.to_dict() if payment else None,
+    'review': review.to_dict() if review else None,
+  }), 200
+
+
+@booking_bp.route('/<int:booking_id>/completion-evidence', methods=['POST'])
+@token_required
+def submit_completion_evidence(current_user, booking_id):
+  """
+  Assigned provider uploads one after-service photograph and completion
+  description for an in-progress booking. Generates a 6-digit OTP (5-min expiry,
+  hashed) for customer confirmation. Does NOT mark booking as completed.
+  """
+  if current_user.role != 'provider':
+    return jsonify({'success': False, 'message': 'Forbidden: Only service providers can submit completion evidence.'}), 403
+
+  acct_status = getattr(current_user, 'account_status', 'active')
+  if acct_status == 'suspended':
+    return jsonify({'success': False, 'message': 'Your provider account is suspended.'}), 403
+  if acct_status == 'deleted':
+    return jsonify({'success': False, 'message': 'Account is inactive.'}), 403
+
+  booking = Booking.query.get(booking_id)
+  if not booking:
+    return jsonify({'success': False, 'message': 'Booking not found.'}), 404
+
+  if booking.provider_id != current_user.id:
+    return jsonify({'success': False, 'message': 'Forbidden: You are not the assigned provider for this booking.'}), 403
+
+  if booking.status != 'in_progress':
+    return jsonify({
+      'success': False,
+      'message': 'Completion evidence can only be submitted while the booking is in progress.'
+    }), 400
+
+  existing = BookingCompletionRecord.query.filter_by(booking_id=booking.id).first()
+  if existing:
+    return jsonify({
+      'success': False,
+      'message': 'Completion evidence has already been submitted for this booking.',
+      'completion_evidence': existing.to_public_summary()
+    }), 409
+
+  description = (request.form.get('description') or '').strip()
+  if len(description) < 5 or len(description) > 1000:
+    return jsonify({
+      'success': False,
+      'message': 'Please provide a work-completion description between 5 and 1000 characters.'
+    }), 400
+
+  file = request.files.get('image') or request.files.get('file')
+  if not file:
+    return jsonify({'success': False, 'message': 'An after-service photograph is required.'}), 400
+
+  ok, upload_payload, upload_status = validate_and_save_image(
+    file,
+    COMPLETION_UPLOAD_DIR,
+    '/api/uploads/completion'
+  )
+  if not ok:
+    return jsonify(upload_payload), upload_status
+
+  customer = User.query.get(booking.customer_id)
+  if not customer:
+    return jsonify({'success': False, 'message': 'Associated customer record not found.'}), 404
+
+  otp_code = f"{secrets.randbelow(1000000):06d}"
+  now_utc = datetime.utcnow()
+  delivery = send_completion_otp_email(customer.email, customer.full_name, booking, otp_code)
+
+  try:
+    record = BookingCompletionRecord(
+      booking_id=booking.id,
+      provider_id=current_user.id,
+      customer_id=booking.customer_id,
+      evidence_image_url=upload_payload['image_url'],
+      completion_description=description,
+      evidence_submitted_at=now_utc,
+      otp_hash=generate_password_hash(otp_code, method='scrypt'),
+      otp_encrypted=encrypt_otp(otp_code, current_app.config['SECRET_KEY']),
+      otp_expires_at=now_utc + timedelta(minutes=5),
+      otp_attempts=0,
+      otp_max_attempts=5,
+      otp_resend_count=0,
+      otp_max_resends=3,
+      otp_last_sent_at=now_utc,
+      otp_delivery_status=delivery['status'],
+      otp_delivery_error=None if delivery['delivered'] else delivery['message'],
+      customer_confirmed=False,
+    )
+    db.session.add(record)
+    db.session.commit()
+
+    return jsonify({
+      'success': True,
+      'message': 'Completion evidence submitted. Awaiting customer OTP confirmation.',
+      'status': booking.status,
+      'completion_evidence': record.to_public_summary(),
+      'otp_delivery': {
+        'delivered': delivery['delivered'],
+        'status': delivery['status'],
+        'message': delivery['message'],
+      }
+    }), 201
+  except Exception as e:
+    db.session.rollback()
+    return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500
+
+
+@booking_bp.route('/<int:booking_id>/confirm-completion', methods=['POST'])
+@token_required
+def confirm_booking_completion(current_user, booking_id):
+  """
+  Associated customer verifies the 6-digit single-use OTP to confirm service
+  completion and transition the booking to 'completed'.
+  """
+  if current_user.role != 'customer':
+    return jsonify({'success': False, 'message': 'Forbidden: Only the booking customer can confirm completion.'}), 403
+
+  acct_status = getattr(current_user, 'account_status', 'active')
+  if acct_status == 'suspended':
+    return jsonify({'success': False, 'message': 'Your account is suspended.'}), 403
+  if acct_status == 'deleted':
+    return jsonify({'success': False, 'message': 'Account is inactive.'}), 403
+
+  booking = Booking.query.get(booking_id)
+  if not booking:
+    return jsonify({'success': False, 'message': 'Booking not found.'}), 404
+
+  if booking.customer_id != current_user.id:
+    return jsonify({'success': False, 'message': 'Forbidden: You are not the customer for this booking.'}), 403
+
+  record = BookingCompletionRecord.query.filter_by(booking_id=booking.id).first()
+  if not record:
+    return jsonify({'success': False, 'message': 'Completion evidence has not been submitted yet.'}), 400
+
+  if record.customer_confirmed:
+    return jsonify({
+      'success': False,
+      'message': 'Completion has already been confirmed for this booking.',
+      'completion_evidence': record.to_public_summary()
+    }), 409
+
+  if record.otp_attempts >= record.otp_max_attempts:
+    return jsonify({
+      'success': False,
+      'message': 'Maximum OTP verification attempts exceeded. Please request a new OTP.'
+    }), 429
+
+  now_utc = datetime.utcnow()
+  if not record.otp_expires_at or now_utc > record.otp_expires_at:
+    return jsonify({
+      'success': False,
+      'message': 'OTP has expired. Please request a new OTP.'
+    }), 400
+
+  data = request.get_json(silent=True) or {}
+  otp_input = str(data.get('otp', '')).strip()
+  if not otp_input.isdigit() or len(otp_input) != 6:
+    return jsonify({'success': False, 'message': 'Please enter a valid 6-digit OTP.'}), 400
+
+  if not record.otp_hash or not check_password_hash(record.otp_hash, otp_input):
+    record.otp_attempts += 1
+    db.session.commit()
+    remaining = max(0, record.otp_max_attempts - record.otp_attempts)
+    return jsonify({
+      'success': False,
+      'message': f'Invalid OTP. {remaining} attempt(s) remaining.',
+      'completion_evidence': record.to_public_summary()
+    }), 400
+
+  try:
+    record.customer_confirmed = True
+    record.customer_confirmed_at = now_utc
+    record.confirmed_by_customer_id = current_user.id
+    record.otp_hash = None
+    record.otp_encrypted = None
+    booking.status = 'completed'
+    db.session.commit()
+
+    return jsonify({
+      'success': True,
+      'message': 'Service completion confirmed by customer.',
+      'status': booking.status,
+      'completion_evidence': record.to_public_summary()
+    }), 200
+  except Exception as e:
+    db.session.rollback()
+    return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500
+
+
+@booking_bp.route('/<int:booking_id>/resend-completion-otp', methods=['POST'])
+@token_required
+def resend_completion_otp(current_user, booking_id):
+  """
+  Associated customer requests a fresh 6-digit OTP (subject to resend limits & cooldown).
+  """
+  if current_user.role != 'customer':
+    return jsonify({'success': False, 'message': 'Forbidden: Only the booking customer can request an OTP resend.'}), 403
+
+  acct_status = getattr(current_user, 'account_status', 'active')
+  if acct_status in ('suspended', 'deleted'):
+    return jsonify({'success': False, 'message': 'Account is not active.'}), 403
+
+  booking = Booking.query.get(booking_id)
+  if not booking:
+    return jsonify({'success': False, 'message': 'Booking not found.'}), 404
+
+  if booking.customer_id != current_user.id:
+    return jsonify({'success': False, 'message': 'Forbidden: You are not the customer for this booking.'}), 403
+
+  record = BookingCompletionRecord.query.filter_by(booking_id=booking.id).first()
+  if not record:
+    return jsonify({'success': False, 'message': 'Completion evidence has not been submitted yet.'}), 400
+
+  if record.customer_confirmed:
+    return jsonify({'success': False, 'message': 'Completion has already been confirmed for this booking.'}), 409
+
+  if record.otp_resend_count >= record.otp_max_resends:
+    return jsonify({
+      'success': False,
+      'message': 'Maximum OTP resend limit reached for this booking.'
+    }), 429
+
+  now_utc = datetime.utcnow()
+  if record.otp_last_sent_at and (now_utc - record.otp_last_sent_at).total_seconds() < 30:
+    return jsonify({
+      'success': False,
+      'message': 'Please wait 30 seconds before requesting another OTP.'
+    }), 429
+
+  otp_code = f"{secrets.randbelow(1000000):06d}"
+  delivery = send_completion_otp_email(current_user.email, current_user.full_name, booking, otp_code)
+
+  try:
+    record.otp_hash = generate_password_hash(otp_code, method='scrypt')
+    record.otp_encrypted = encrypt_otp(otp_code, current_app.config['SECRET_KEY'])
+    record.otp_expires_at = now_utc + timedelta(minutes=5)
+    record.otp_attempts = 0
+    record.otp_resend_count += 1
+    record.otp_last_sent_at = now_utc
+    record.otp_delivery_status = delivery['status']
+    record.otp_delivery_error = None if delivery['delivered'] else delivery['message']
+    db.session.commit()
+
+    ev_summary = record.to_public_summary()
+    ev_summary['in_app_otp'] = otp_code
+
+    return jsonify({
+      'success': True,
+      'message': delivery['message'],
+      'completion_evidence': ev_summary,
+      'otp_delivery': {
+        'delivered': delivery['delivered'],
+        'status': delivery['status'],
+        'message': delivery['message'],
+      }
+    }), 200
   except Exception as e:
     db.session.rollback()
     return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500

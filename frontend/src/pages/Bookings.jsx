@@ -7,6 +7,7 @@ import ChatModal from '../components/ChatModal';
 import ReviewModal from '../components/ReviewModal';
 import InvoiceModal from '../components/InvoiceModal';
 import PaymentModal from '../components/PaymentModal';
+import BookingLifecycleModal from '../components/BookingLifecycleModal';
 import TrustBadge from '../components/TrustBadge';
 import StatCard from '../components/StatCard';
 import { 
@@ -60,6 +61,7 @@ const Bookings = () => {
   const [arrivalFeedback, setArrivalFeedback] = useState({});
   const [toastNotification, setToastNotification] = useState(null);
   const [selectedPaymentBooking, setSelectedPaymentBooking] = useState(null);
+  const [selectedLifecycleBookingId, setSelectedLifecycleBookingId] = useState(null);
   const socketRef = useRef(null);
 
   const isCustomer = user?.role === 'customer';
@@ -717,14 +719,40 @@ const Bookings = () => {
                           )}
 
                           {isProvider && b.status === 'in_progress' && (
+                            b.completion_record && !b.completion_record.customer_confirmed ? (
+                              <button
+                                onClick={() => setSelectedLifecycleBookingId(b.id)}
+                                className="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 font-bold text-xs cursor-pointer"
+                                title="Completion evidence submitted; awaiting customer OTP"
+                              >
+                                Awaiting Customer OTP
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => setSelectedLifecycleBookingId(b.id)}
+                                className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 font-bold text-xs cursor-pointer shadow-sm"
+                              >
+                                Submit Evidence
+                              </button>
+                            )
+                          )}
+
+                          {isCustomer && b.status === 'in_progress' && b.completion_record && !b.completion_record.customer_confirmed && (
                             <button
-                              onClick={() => handleStatusUpdate(b.id, 'completed')}
-                              disabled={actionLoading === b.id}
-                              className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 font-bold text-xs cursor-pointer shadow-sm"
+                              onClick={() => setSelectedLifecycleBookingId(b.id)}
+                              className="px-3 py-1.5 rounded-xl bg-blue-600 text-white hover:bg-blue-700 font-bold text-xs cursor-pointer shadow-sm"
                             >
-                              Complete
+                              Confirm OTP
                             </button>
                           )}
+
+                          <button
+                            onClick={() => setSelectedLifecycleBookingId(b.id)}
+                            className="px-2.5 py-1.5 rounded-xl bg-slate-100 text-[#172033] border border-[#e2e8f0] hover:bg-slate-200 font-bold text-xs cursor-pointer"
+                            title="View full booking lifecycle, arrival, portfolio & completion evidence"
+                          >
+                            Details
+                          </button>
 
                           {/* CUSTOMER ACTIONS */}
                           {isCustomer && b.status === 'completed' && (
@@ -984,6 +1012,19 @@ const Bookings = () => {
           role={user?.role}
           onClose={() => setSelectedPaymentBooking(null)}
           onPaid={fetchBookings}
+        />
+      )}
+
+      {/* UNIFIED BOOKING LIFECYCLE MODAL */}
+      {selectedLifecycleBookingId && (
+        <BookingLifecycleModal
+          bookingId={selectedLifecycleBookingId}
+          userRole={user?.role}
+          onClose={() => setSelectedLifecycleBookingId(null)}
+          onLifecycleUpdated={() => {
+            fetchBookings();
+            if (isProvider) fetchProviderMetrics();
+          }}
         />
       )}
 

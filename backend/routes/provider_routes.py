@@ -12,13 +12,11 @@ from models.schema_models import (
 from routes.auth_routes import token_required
 from ml.price_estimator import price_estimator
 from ml.ranker import personalize_ranking
+from utils.upload_helpers import validate_and_save_image
 
 provider_bp = Blueprint('provider_bp', __name__)
 
 IST = timezone(timedelta(hours=5, minutes=30))
-ALLOWED_IMAGE_EXTENSIONS = {'jpg', 'jpeg', 'png', 'webp'}
-ALLOWED_MIMETYPES = {'image/jpeg', 'image/png', 'image/webp'}
-MAX_UPLOAD_SIZE = 5 * 1024 * 1024  # 5MB
 PORTFOLIO_UPLOAD_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'uploads', 'portfolio')
 
 DEFAULT_AVAILABILITY = {
@@ -538,61 +536,15 @@ def upload_portfolio_image(current_user):
         return jsonify({'success': False, 'message': 'No image file provided in request.'}), 400
 
     file = request.files.get('file') or request.files.get('image')
-    if not file or file.filename == '':
-        return jsonify({'success': False, 'message': 'Selected file is empty.'}), 400
+    ok, payload, status_code = validate_and_save_image(file, PORTFOLIO_UPLOAD_DIR, '/api/uploads/portfolio')
+    if not ok:
+        return jsonify(payload), status_code
 
-    # Validate extension
-    ext = file.filename.rsplit('.', 1)[-1].lower() if '.' in file.filename else ''
-    if ext not in ALLOWED_IMAGE_EXTENSIONS:
-        return jsonify({
-            'success': False,
-            'message': f'Unsupported file type. Allowed formats: {", ".join(ALLOWED_IMAGE_EXTENSIONS)}.'
-        }), 400
-
-    # Read bytes to validate MIME type and size
-    file_bytes = file.read()
-    if len(file_bytes) > MAX_UPLOAD_SIZE:
-        return jsonify({'success': False, 'message': 'File size exceeds maximum limit of 5MB.'}), 400
-
-    # Validate MIME type if provided
-    content_type = file.content_type or ''
-    if content_type and content_type.lower() not in ALLOWED_MIMETYPES:
-        return jsonify({'success': False, 'message': f'Invalid image format {content_type}.'}), 400
-
-    # Verify actual file content via binary magic signatures (deep content inspection)
-    is_valid_signature = False
-    if len(file_bytes) >= 12:
-        if ext in ['jpg', 'jpeg'] and file_bytes[:3] == b'\xff\xd8\xff':
-            is_valid_signature = True
-        elif ext == 'png' and file_bytes[:8] == b'\x89PNG\r\n\x1a\n':
-            is_valid_signature = True
-        elif ext == 'webp' and file_bytes[:4] == b'RIFF' and file_bytes[8:12] == b'WEBP':
-            is_valid_signature = True
-
-    if not is_valid_signature:
-        return jsonify({
-            'success': False,
-            'message': 'Invalid file content: Binary signature does not match a valid JPEG, PNG, or WEBP image.'
-        }), 400
-
-    # Ensure upload directory exists
-    os.makedirs(PORTFOLIO_UPLOAD_DIR, exist_ok=True)
-
-    # Generate secure filename (hex UUID + validated ext prevents any path traversal)
-    filename = f"{uuid.uuid4().hex}.{ext}"
-    dest_path = os.path.abspath(os.path.join(PORTFOLIO_UPLOAD_DIR, filename))
-    if not dest_path.startswith(os.path.abspath(PORTFOLIO_UPLOAD_DIR)):
-        return jsonify({'success': False, 'message': 'Invalid upload path destination.'}), 400
-
-    with open(dest_path, 'wb') as f:
-        f.write(file_bytes)
-
-    image_url = f"/api/uploads/portfolio/{filename}"
     return jsonify({
         'success': True,
         'message': 'Image uploaded successfully.',
-        'image_url': image_url,
-        'filename': filename
+        'image_url': payload['image_url'],
+        'filename': payload['filename']
     }), 201
 
 
