@@ -410,6 +410,48 @@ class ArrivalVerification(db.Model):
         }
 
 
+class PriceRevision(db.Model):
+    """
+    Tracks provider-requested price revisions (e.g., extra spare parts)
+    requiring explicit customer approval before updating booking.agreed_price.
+    """
+    __tablename__ = 'price_revisions'
+
+    id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    booking_id = db.Column(db.Integer, db.ForeignKey('bookings.id', ondelete='CASCADE'), nullable=False)
+    provider_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    customer_id = db.Column(db.Integer, db.ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    original_price = db.Column(db.Numeric(10, 2), nullable=False)
+    additional_amount = db.Column(db.Numeric(10, 2), nullable=False)
+    proposed_total = db.Column(db.Numeric(10, 2), nullable=False)
+    reason = db.Column(db.String(255), nullable=False)
+    status = db.Column(
+        db.Enum('pending', 'approved', 'rejected'),
+        nullable=False,
+        default='pending'
+    )
+    responded_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    booking = db.relationship('Booking', backref=db.backref('price_revisions', lazy=True, cascade='all, delete-orphan'))
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "booking_id": self.booking_id,
+            "provider_id": self.provider_id,
+            "customer_id": self.customer_id,
+            "original_price": float(self.original_price) if self.original_price is not None else 0.0,
+            "additional_amount": float(self.additional_amount) if self.additional_amount is not None else 0.0,
+            "proposed_total": float(self.proposed_total) if self.proposed_total is not None else 0.0,
+            "reason": self.reason,
+            "status": self.status,
+            "responded_at": self.responded_at.isoformat() if self.responded_at else None,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+
 class BookingCompletionRecord(db.Model):
     """
     Booking-specific service completion evidence and customer OTP confirmation.

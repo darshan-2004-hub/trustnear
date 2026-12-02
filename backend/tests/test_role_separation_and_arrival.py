@@ -11,11 +11,12 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 from flask import Flask
 from config import Config
-from models.schema_models import db, User, ProviderProfile, Booking, ArrivalVerification
+from models.schema_models import db, User, ProviderProfile, Booking, ArrivalVerification, Payment, PriceRevision
 from routes.auth_routes import auth_bp
 from routes.provider_routes import provider_bp
 from routes.booking_routes import booking_bp
 from routes.admin_routes import admin_bp
+from routes.payment_routes import payment_bp
 from werkzeug.security import generate_password_hash
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -34,6 +35,7 @@ class RoleSeparationAndArrivalTestCase(unittest.TestCase):
         self.app.register_blueprint(provider_bp, url_prefix='/api/providers')
         self.app.register_blueprint(booking_bp, url_prefix='/api/bookings')
         self.app.register_blueprint(admin_bp, url_prefix='/api/admin')
+        self.app.register_blueprint(payment_bp, url_prefix='/api/payments')
 
         with self.app.app_context():
             db.create_all()
@@ -186,6 +188,66 @@ class RoleSeparationAndArrivalTestCase(unittest.TestCase):
         admin_data = admin_res.get_json()
         self.assertEqual(admin_data['stats']['verified_count'], 1)
         self.assertEqual(admin_data['stats']['unverified_count'], 2)
+
+    def test_price_revision_and_payment_sync(self):
+        bid = self.ids['active']
+
+        # 1. Customer pays 20% advance on ₹500 (= ₹100) while booking is accepted
+        adv_res = self.client.post(f'/api/payments/booking/{bid}/advance', json={'simulate': 'success'}, headers=self._hdr(self.cust_token))
+        self.assertEqual(adv_res.status_code, 200)
+        self.assertEqual(adv_res.get_json()['payment']['advance_amount'], 100.0)
+
+        # 2. Transition booking to in_progress
+        st_res = self.client.patch(f'/api/bookings/{bid}/status', json={'status': 'in_progress'}, headers=self._hdr(self.prov1_token))
+        self.assertEqual(st_res.status_code, 200)
+
+        # 3. Customer cannot request a price revision (403)
+        self.assertEqual(
+            self.client.post(f'/api/bookings/{bid}/price-revision', json={'additional_amount': 300, 'reason': 'New MCB'}, headers=self._hdr(self.cust_token)).status_code,
+            403
+        )
+
+        # 4. Provider requests +₹300 for extra parts
+        rev_res = self.client.post(
+            f'/api/bookings/{bid}/price-revision',
+            json={'additional_amount': 300, 'reason': 'Replaced 16A MCB + 2m wire'},
+            headers=self._hdr(self.prov1_token)
+        )
+        self.assertEqual(rev_res.status_code, 201)
+        rev_id = rev_res.get_json()['price_revision']['id']
+        self.assertEqual(rev_res.get_json()['price_revision']['proposed_total'], 800.0)
+
+        # 5. Duplicate pending request blocked (409)
+        self.assertEqual(
+            self.client.post(f'/api/bookings/{bid}/price-revision', json={'additional_amount': 50, 'reason': 'Another'}, headers=self._hdr(self.prov1_token)).status_code,
+            409
+        )
+
+        # 6. Provider cannot approve own revision (403)
+        self.assertEqual(
+            self.client.patch(f'/api/bookings/{bid}/price-revision/{rev_id}', json={'decision': 'approved'}, headers=self._hdr(self.prov1_token)).status_code,
+            403
+        )
+
+        # 7. Customer approves revision -> agreed_price becomes 800, balance becomes 700 (800 - 100 paid)
+        app_res = self.client.patch(
+            f'/api/bookings/{bid}/price-revision/{rev_id}',
+            json={'decision': 'approved'},
+            headers=self._hdr(self.cust_token)
+        )
+        self.assertEqual(app_res.status_code, 200)
+        app_data = app_res.get_json()
+        self.assertEqual(app_data['agreed_price'], 800.0)
+        self.assertEqual(app_data['payment']['total_amount'], 800.0)
+        self.assertEqual(app_data['payment']['balance_amount'], 700.0)
+
+        # 8. Customer GET /api/bookings returns initial_agreed_price=500, agreed_price=800, and approved_extras
+        list_res = self.client.get('/api/bookings', headers=self._hdr(self.cust_token))
+        self.assertEqual(list_res.status_code, 200)
+        b_item = next(b for b in list_res.get_json()['bookings'] if b['id'] == bid)
+        self.assertEqual(b_item['initial_agreed_price'], 500.0)
+        self.assertEqual(b_item['agreed_price'], 800.0)
+        self.assertEqual(len(b_item['approved_extras']), 1)
 
 
 if __name__ == '__main__':

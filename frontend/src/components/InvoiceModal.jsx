@@ -32,6 +32,12 @@ const InvoiceModal = ({ booking, onClose }) => {
     : booking.provider_name || 'Verified Service Provider';
 
   const agreedPrice = parseFloat(booking.agreed_price) || 0;
+  const approvedExtras = Array.isArray(booking.approved_extras) ? booking.approved_extras : [];
+  const extrasTotal = approvedExtras.reduce((sum, ex) => sum + (parseFloat(ex.additional_amount) || 0), 0);
+  const initialBasePrice =
+    booking.initial_agreed_price != null
+      ? parseFloat(booking.initial_agreed_price)
+      : Math.max(0, agreedPrice - extrasTotal);
 
   const handlePrint = () => {
     window.print();
@@ -176,9 +182,28 @@ const InvoiceModal = ({ booking, onClose }) => {
                     </span>
                   </td>
                   <td className="py-3.5 px-4 text-right font-bold text-slate-900">
-                    ₹{agreedPrice.toFixed(2)}
+                    ₹{initialBasePrice.toFixed(2)}
                   </td>
                 </tr>
+                {approvedExtras.map((extra) => (
+                  <tr key={extra.id} className="bg-emerald-50/30">
+                    <td className="py-3 px-4 font-semibold text-slate-900">
+                      Additional Parts / Work
+                      <span className="block text-[11px] text-slate-600 font-normal">{extra.reason}</span>
+                    </td>
+                    <td className="py-3 px-4 whitespace-nowrap text-slate-500">
+                      On-site revision
+                    </td>
+                    <td className="py-3 px-4">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                        ✓ Customer Approved
+                      </span>
+                    </td>
+                    <td className="py-3 px-4 text-right font-bold text-emerald-700">
+                      + ₹{parseFloat(extra.additional_amount || 0).toFixed(2)}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
@@ -186,6 +211,18 @@ const InvoiceModal = ({ booking, onClose }) => {
           {/* Pricing Calculation Summary */}
           <div className="flex justify-end text-xs">
             <div className="w-full sm:w-64 space-y-2">
+              {approvedExtras.length > 0 && (
+                <>
+                  <div className="flex justify-between text-slate-500">
+                    <span>Base Service Charge:</span>
+                    <span>₹{initialBasePrice.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-emerald-700 font-semibold">
+                    <span>Approved Extra Parts:</span>
+                    <span>+ ₹{extrasTotal.toFixed(2)}</span>
+                  </div>
+                </>
+              )}
               <div className="flex justify-between text-slate-500">
                 <span>Subtotal:</span>
                 <span>₹{agreedPrice.toFixed(2)}</span>

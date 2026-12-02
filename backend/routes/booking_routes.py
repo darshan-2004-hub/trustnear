@@ -8,9 +8,11 @@ from config import Config
 from models.schema_models import (
   db, User, Booking, ProviderProfile, Message,
   ProviderAvailability, ProviderNoShow, ArrivalVerification,
-  ProviderPortfolio, BookingCompletionRecord, Payment, Review
+  ProviderPortfolio, BookingCompletionRecord, Payment, Review,
+  PriceRevision
 )
 from routes.auth_routes import token_required
+from routes.payment_routes import _get_or_create_payment
 from ml.recalculator import recalculate_provider_trust
 from utils.upload_helpers import validate_and_save_image
 from utils.email_service import send_completion_otp_email
@@ -198,6 +200,8 @@ def create_booking(current_user):
     return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500
 
 
+
+
 @booking_bp.route('', methods=['GET'])
 @token_required
 def get_user_bookings(current_user):
@@ -246,6 +250,15 @@ def get_user_bookings(current_user):
 
     arrival_verif = ArrivalVerification.query.filter_by(booking_id=booking.id).first()
     completion_rec = BookingCompletionRecord.query.filter_by(booking_id=booking.id).first()
+    revisions = PriceRevision.query.filter_by(booking_id=booking.id).order_by(PriceRevision.created_at.asc()).all()
+    rev_dicts = [r.to_dict() for r in revisions]
+    pending_rev = next((r for r in rev_dicts if r['status'] == 'pending'), None)
+    approved_extras = [r for r in rev_dicts if r['status'] == 'approved']
+    initial_agreed_price = (
+      float(revisions[0].original_price)
+      if revisions
+      else (float(booking.agreed_price) if booking.agreed_price else None)
+    )
 
     bookings_data.append({
       'id': booking.id,
@@ -256,6 +269,10 @@ def get_user_bookings(current_user):
       'end_time': booking.end_time.strftime('%H:%M') if booking.end_time else None,
       'customer_address': booking.customer_address,
       'agreed_price': float(booking.agreed_price) if booking.agreed_price else None,
+      'initial_agreed_price': initial_agreed_price,
+      'price_revisions': rev_dicts,
+      'pending_price_revision': pending_rev,
+      'approved_extras': approved_extras,
       'status': booking.status,
       'cancellation_reason': booking.cancellation_reason,
       'cancelled_by': booking.cancelled_by,
@@ -352,6 +369,8 @@ def update_booking_status(current_user, booking_id):
   except Exception as e:
     db.session.rollback()
     return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500
+
+
 
 
 @booking_bp.route('/<int:booking_id>/messages', methods=['GET'])
@@ -465,6 +484,8 @@ def report_booking_no_show(current_user, booking_id):
   except Exception as e:
     db.session.rollback()
     return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500
+
+
 
 
 @booking_bp.route('/<int:booking_id>/verify-arrival', methods=['POST'])
@@ -601,6 +622,8 @@ def verify_booking_arrival(current_user, booking_id):
   except Exception as e:
     db.session.rollback()
     return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500
+
+
 
 
 @booking_bp.route('/<int:booking_id>/lifecycle', methods=['GET'])
@@ -783,6 +806,8 @@ def submit_completion_evidence(current_user, booking_id):
     return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500
 
 
+
+
 @booking_bp.route('/<int:booking_id>/confirm-completion', methods=['POST'])
 @token_required
 def confirm_booking_completion(current_user, booking_id):
@@ -865,6 +890,8 @@ def confirm_booking_completion(current_user, booking_id):
     return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500
 
 
+
+
 @booking_bp.route('/<int:booking_id>/resend-completion-otp', methods=['POST'])
 @token_required
 def resend_completion_otp(current_user, booking_id):
@@ -931,6 +958,144 @@ def resend_completion_otp(current_user, booking_id):
         'status': delivery['status'],
         'message': delivery['message'],
       }
+    }), 200
+  except Exception as e:
+    db.session.rollback()
+    return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500
+
+
+@booking_bp.route('/<int:booking_id>/price-revision', methods=['POST'])
+@token_required
+def request_price_revision(current_user, booking_id):
+  """
+  Allows the assigned provider to request an extra parts / price revision
+  while the booking is in_progress. Customer must approve before agreed_price updates.
+  """
+  if current_user.role != 'provider':
+    return jsonify({'success': False, 'message': 'Forbidden: Only service providers can request price revisions.'}), 403
+
+  acct_status = getattr(current_user, 'account_status', 'active')
+  if acct_status == 'suspended':
+    return jsonify({'success': False, 'message': 'Your provider account is suspended.'}), 403
+  if acct_status == 'deleted':
+    return jsonify({'success': False, 'message': 'Account is inactive.'}), 403
+
+  booking = Booking.query.get(booking_id)
+  if not booking:
+    return jsonify({'success': False, 'message': 'Booking not found.'}), 404
+
+  if booking.provider_id != current_user.id:
+    return jsonify({'success': False, 'message': 'Forbidden: You are not the assigned provider for this booking.'}), 403
+
+  if booking.status != 'in_progress':
+    return jsonify({
+      'success': False,
+      'message': 'Price revisions can only be requested while the job is in progress.'
+    }), 400
+
+  payment = Payment.query.filter_by(booking_id=booking.id).first()
+  if payment and payment.payment_status in ['fully_paid', 'refunded']:
+    return jsonify({'success': False, 'message': 'Cannot revise price after final payment or refund.'}), 400
+
+  existing_pending = PriceRevision.query.filter_by(booking_id=booking.id, status='pending').first()
+  if existing_pending:
+    return jsonify({'success': False, 'message': 'A price revision request is already pending customer approval.'}), 409
+
+  data = request.get_json(silent=True) or {}
+  try:
+    additional_amount = float(data.get('additional_amount'))
+  except (TypeError, ValueError):
+    return jsonify({'success': False, 'message': 'Valid additional amount is required.'}), 400
+
+  if math.isnan(additional_amount) or additional_amount <= 0 or additional_amount > 50000:
+    return jsonify({'success': False, 'message': 'Additional amount must be between ₹1 and ₹50,000.'}), 400
+
+  reason = (data.get('reason') or '').strip()
+  if len(reason) < 3:
+    return jsonify({'success': False, 'message': 'Please provide a clear reason (e.g., spare parts needed).'}), 400
+
+  base_price = float(booking.agreed_price or 0.0)
+  proposed_total = round(base_price + additional_amount, 2)
+
+  try:
+    rev = PriceRevision(
+      booking_id=booking.id,
+      provider_id=current_user.id,
+      customer_id=booking.customer_id,
+      original_price=base_price,
+      additional_amount=round(additional_amount, 2),
+      proposed_total=proposed_total,
+      reason=reason[:255],
+      status='pending'
+    )
+    db.session.add(rev)
+    db.session.commit()
+
+    return jsonify({
+      'success': True,
+      'message': 'Price revision request sent to customer for approval.',
+      'price_revision': rev.to_dict()
+    }), 201
+  except Exception as e:
+    db.session.rollback()
+    return jsonify({'success': False, 'message': f'Server error: {str(e)}'}), 500
+
+
+@booking_bp.route('/<int:booking_id>/price-revision/<int:revision_id>', methods=['PATCH'])
+@token_required
+def respond_price_revision(current_user, booking_id, revision_id):
+  """
+  Allows the booking's customer to approve or reject a pending price revision.
+  If approved, updates booking.agreed_price and resynchronizes Payment balance.
+  """
+  if current_user.role != 'customer':
+    return jsonify({'success': False, 'message': 'Forbidden: Only customers can approve or reject price revisions.'}), 403
+
+  acct_status = getattr(current_user, 'account_status', 'active')
+  if acct_status == 'suspended':
+    return jsonify({'success': False, 'message': 'Your account is suspended.'}), 403
+  if acct_status == 'deleted':
+    return jsonify({'success': False, 'message': 'Account is inactive.'}), 403
+
+  booking = Booking.query.get(booking_id)
+  if not booking:
+    return jsonify({'success': False, 'message': 'Booking not found.'}), 404
+
+  if booking.customer_id != current_user.id:
+    return jsonify({'success': False, 'message': 'Forbidden: Not your booking.'}), 403
+
+  rev = PriceRevision.query.filter_by(id=revision_id, booking_id=booking.id).first()
+  if not rev:
+    return jsonify({'success': False, 'message': 'Price revision request not found.'}), 404
+
+  if rev.status != 'pending':
+    return jsonify({'success': False, 'message': f'This revision request has already been {rev.status}.'}), 409
+
+  data = request.get_json(silent=True) or {}
+  decision = (data.get('decision') or '').strip().lower()
+  if decision not in ['approved', 'rejected']:
+    return jsonify({'success': False, 'message': "Decision must be 'approved' or 'rejected'."}), 400
+
+  try:
+    rev.status = decision
+    rev.responded_at = datetime.utcnow()
+
+    updated_payment = None
+    if decision == 'approved':
+      booking.agreed_price = rev.proposed_total
+      existing_payment = Payment.query.filter_by(booking_id=booking.id).first()
+      if existing_payment:
+        db.session.flush()
+        updated_payment = _get_or_create_payment(booking).to_dict()
+
+    db.session.commit()
+
+    return jsonify({
+      'success': True,
+      'message': f"Price revision {decision}.",
+      'price_revision': rev.to_dict(),
+      'agreed_price': float(booking.agreed_price) if booking.agreed_price else None,
+      'payment': updated_payment
     }), 200
   except Exception as e:
     db.session.rollback()
