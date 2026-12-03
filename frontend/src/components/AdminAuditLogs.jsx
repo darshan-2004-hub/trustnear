@@ -67,14 +67,21 @@ const AdminAuditLogs = () => {
     fetchLogs();
   };
 
+  const formatActionLabel = (action) => {
+    if (action === 'confirm_no_show') return 'confirm_absence';
+    if (action === 'dismiss_no_show') return 'dismiss_absence';
+    return action;
+  };
+
   const getActionBadge = (action) => {
+    const label = formatActionLabel(action);
     if (action.includes('suspend') || action.includes('reject') || action.includes('remove') || action.includes('delete') || action.includes('confirm_no_show')) {
-      return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">{action}</span>;
+      return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">{label}</span>;
     }
     if (action.includes('approve') || action.includes('verify') || action.includes('reactivate') || action.includes('restore')) {
-      return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">{action}</span>;
+      return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">{label}</span>;
     }
-    return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">{action}</span>;
+    return <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">{label}</span>;
   };
 
   return (
@@ -130,7 +137,7 @@ const AdminAuditLogs = () => {
                 <option value="all">All Domains</option>
                 <option value="booking">Bookings</option>
                 <option value="review">Reviews</option>
-                <option value="no_show">No-Shows</option>
+                <option value="no_show">Missed Appointments</option>
                 <option value="provider">Providers</option>
                 <option value="customer">Customers</option>
               </select>
@@ -149,8 +156,8 @@ const AdminAuditLogs = () => {
                 <option value="remove_review">Remove Review</option>
                 <option value="restore_review">Restore Review</option>
                 <option value="approve_review">Approve Review</option>
-                <option value="confirm_no_show">Confirm No-Show</option>
-                <option value="dismiss_no_show">Dismiss No-Show</option>
+                <option value="confirm_no_show">Confirm Absence</option>
+                <option value="dismiss_no_show">Dismiss Absence Report</option>
                 <option value="verify_provider">Verify Provider</option>
                 <option value="reject_provider">Reject Provider</option>
                 <option value="suspend_provider">Suspend Provider</option>
@@ -223,7 +230,7 @@ const AdminAuditLogs = () => {
                         {getActionBadge(l.action)}
                       </td>
                       <td className="py-3 px-4 font-mono font-bold text-[#172033]">
-                        <span className="capitalize">{l.target_type}</span> #{l.target_id || '—'}
+                        <span className="capitalize">{l.target_type === 'no_show' ? 'missed appointment' : l.target_type}</span> #{l.target_id || '—'}
                       </td>
                       <td className="py-3 px-4 text-[#475569] max-w-xs truncate" title={detailsText}>
                         {detailsText}

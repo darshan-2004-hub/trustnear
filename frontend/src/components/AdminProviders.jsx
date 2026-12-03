@@ -67,6 +67,7 @@ const AdminProviders = () => {
   });
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [editSubmitting, setEditSubmitting] = useState(false);
+  const [editError, setEditError] = useState('');
 
   // Verification modal
   const [verifyTarget, setVerifyTarget] = useState(null);
@@ -142,27 +143,64 @@ const AdminProviders = () => {
       full_name: prov.full_name || '',
       phone: prov.phone || '',
       service_category: prov.service_category || '',
-      experience_years: prov.experience_years || 0,
-      hourly_rate: prov.hourly_rate || 0,
+      experience_years: prov.experience_years ?? 0,
+      hourly_rate: prov.hourly_rate ?? 50,
       bio: prov.bio || '',
       service_address: prov.service_address || '',
       is_available: prov.is_available ?? true
     });
+    setEditError('');
     setIsEditOpen(true);
   };
 
   const handleEditSubmit = async (e) => {
     e.preventDefault();
     if (!editProvider) return;
+    setEditError('');
+
+    if (!editForm.full_name.trim() || editForm.full_name.trim().length < 2) {
+      setEditError('Full name must be at least 2 characters.');
+      return;
+    }
+    if (editForm.phone && editForm.phone.trim()) {
+      const cleanPhone = editForm.phone.replace(/[\s\-\+\(\)]/g, '');
+      if (!/^\d{10,15}$/.test(cleanPhone)) {
+        setEditError('Phone number must contain 10 to 15 digits.');
+        return;
+      }
+    }
+    if (!editForm.service_category.trim()) {
+      setEditError('Trade category cannot be empty.');
+      return;
+    }
+    const rateVal = Number(editForm.hourly_rate);
+    if (Number.isNaN(rateVal) || rateVal < 50 || rateVal > 50000) {
+      setEditError('Hourly rate must be between ₹50 and ₹50,000.');
+      return;
+    }
+    const expVal = Number(editForm.experience_years);
+    if (editForm.experience_years === '' || Number.isNaN(expVal) || !Number.isInteger(expVal) || expVal < 0 || expVal > 60) {
+      setEditError('Experience years must be a whole number between 0 and 60.');
+      return;
+    }
+
     setEditSubmitting(true);
     try {
-      const res = await api.patch(`/admin/providers/${editProvider.id}`, editForm);
+      const payload = {
+        ...editForm,
+        full_name: editForm.full_name.trim(),
+        phone: editForm.phone ? editForm.phone.trim() : null,
+        service_category: editForm.service_category.trim(),
+        hourly_rate: rateVal,
+        experience_years: expVal
+      };
+      const res = await api.patch(`/admin/providers/${editProvider.id}`, payload);
       if (res.data?.success) {
         setIsEditOpen(false);
         fetchProviders();
       }
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to update provider profile.');
+      setEditError(err.response?.data?.message || 'Failed to update provider profile.');
     } finally {
       setEditSubmitting(false);
     }
@@ -672,7 +710,7 @@ const AdminProviders = () => {
                         </div>
                         <div className="bg-white p-2 rounded-lg border border-emerald-100">
                           <span className="block font-black text-amber-600 text-xs">{selectedProvider.reliability?.breakdown?.confirmed_no_shows || 0}</span>
-                          <span className="text-slate-500">No-Shows</span>
+                          <span className="text-slate-500">Missed Appts</span>
                         </div>
                       </div>
                     </div>
@@ -812,6 +850,11 @@ const AdminProviders = () => {
             </div>
 
             <form onSubmit={handleEditSubmit} className="p-6 space-y-4 text-xs">
+              {editError && (
+                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
+                  {editError}
+                </div>
+              )}
               <div>
                 <label className="block font-bold text-slate-700 mb-1">Full Name</label>
                 <input
@@ -850,9 +893,11 @@ const AdminProviders = () => {
                   <input
                     type="number"
                     step="0.01"
-                    min="0"
+                    min="50"
+                    max="50000"
+                    required
                     value={editForm.hourly_rate}
-                    onChange={(e) => setEditForm({ ...editForm, hourly_rate: parseFloat(e.target.value) || 0 })}
+                    onChange={(e) => setEditForm({ ...editForm, hourly_rate: e.target.value })}
                     className="w-full p-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   />
                 </div>
@@ -861,8 +906,10 @@ const AdminProviders = () => {
                   <input
                     type="number"
                     min="0"
+                    max="60"
+                    required
                     value={editForm.experience_years}
-                    onChange={(e) => setEditForm({ ...editForm, experience_years: parseInt(e.target.value, 10) || 0 })}
+                    onChange={(e) => setEditForm({ ...editForm, experience_years: e.target.value })}
                     className="w-full p-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:border-blue-600"
                   />
                 </div>

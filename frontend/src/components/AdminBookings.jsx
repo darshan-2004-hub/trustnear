@@ -246,7 +246,7 @@ const AdminBookings = () => {
               >
                 <option value="all">All Bookings</option>
                 <option value="cancelled">Cancelled</option>
-                <option value="disputed">Disputed / No-Show Reported</option>
+                <option value="disputed">Disputed / Missed Appointment</option>
                 <option value="incomplete">Overdue / Incomplete</option>
               </select>
             </div>
@@ -356,7 +356,7 @@ const AdminBookings = () => {
                         {getStatusBadge(b.status)}
                         {b.has_no_show && (
                           <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-rose-100 text-rose-800 border border-rose-300">
-                            Disputed / No-Show
+                            Disputed / Absence Reported
                           </span>
                         )}
                       </div>
@@ -600,7 +600,7 @@ const AdminBookings = () => {
                   <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-1.5">
                     <span className="text-[10px] font-bold text-amber-800 uppercase flex items-center space-x-1">
                       <AlertOctagon className="w-3.5 h-3.5" />
-                      <span>Reported No-Show Incidents ({bookingDetail.no_show_reports.length})</span>
+                      <span>Reported Absence Incidents ({bookingDetail.no_show_reports.length})</span>
                     </span>
                     {bookingDetail.no_show_reports.map((ns) => (
                       <div key={ns.id} className="p-2 bg-white rounded border border-amber-200">

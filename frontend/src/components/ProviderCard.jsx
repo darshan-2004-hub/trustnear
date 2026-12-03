@@ -111,11 +111,16 @@ const ProviderCard = ({ provider, onBook, onViewReviews }) => {
             )}
           </div>
 
-          {estimatedPrice && (
+          {estimatedPrice ? (
             <span className="text-xs text-sky-700 font-semibold bg-sky-50 px-2 py-0.5 rounded-md border border-sky-200">
               Est. ₹{Number(estimatedPrice).toFixed(0)}
             </span>
-          )}
+          ) : provider.open_slots_count > 0 ? (
+            <span className="text-[11px] text-emerald-700 font-semibold bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+              {provider.open_slots_count} slot{provider.open_slots_count > 1 ? 's' : ''} open
+              {provider.next_available_slot ? ` • Next ${provider.next_available_slot}` : ''}
+            </span>
+          ) : null}
         </div>
       </div>
 

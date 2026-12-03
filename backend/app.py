@@ -63,9 +63,14 @@ def create_app(config_override=None):
         upload_dir = os.path.join(app.root_path, 'uploads', 'completion')
         return send_from_directory(upload_dir, filename)
 
+    @app.route('/api/uploads/price_revisions/<path:filename>', methods=['GET'])
+    def serve_price_revision_upload(filename):
+        upload_dir = os.path.join(app.root_path, 'uploads', 'price_revisions')
+        return send_from_directory(upload_dir, filename)
+
     return app, socketio
 
 app, socketio = create_app()
 
 if __name__ == '__main__':
-    socketio.run(app, host='0.0.0.0', port=5000, debug=True)
+    socketio.run(app, host='0.0.0.0', port=5000, debug=True, allow_unsafe_werkzeug=True)

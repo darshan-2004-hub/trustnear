@@ -34,6 +34,12 @@ import {
   Info
 } from 'lucide-react';
 
+const getLocalTodayDate = () => {
+  const now = new Date();
+  const offsetMs = now.getTimezoneOffset() * 60000;
+  return new Date(now.getTime() - offsetMs).toISOString().split('T')[0];
+};
+
 const ProviderDashboard = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -148,6 +154,12 @@ const ProviderDashboard = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(file.type)) {
+      setPortfolioMessage({ type: 'error', text: 'Unsupported file format. Please upload JPG, PNG, or WEBP.' });
+      return;
+    }
+
     if (file.size > 5 * 1024 * 1024) {
       setPortfolioMessage({ type: 'error', text: 'File size exceeds maximum limit of 5MB.' });
       return;
@@ -181,7 +193,7 @@ const ProviderDashboard = () => {
       title: '',
       service_category: dashboardData?.profile?.service_category || '',
       description: '',
-      completion_date: new Date().toISOString().split('T')[0],
+      completion_date: getLocalTodayDate(),
       before_image_url: '',
       after_image_url: '',
       authorized_for_display: true
@@ -209,6 +221,16 @@ const ProviderDashboard = () => {
     e.preventDefault();
     if (!portfolioForm.title.trim() || !portfolioForm.service_category.trim() || !portfolioForm.description.trim() || !portfolioForm.completion_date) {
       setPortfolioMessage({ type: 'error', text: 'Please fill in all required portfolio fields.' });
+      return;
+    }
+
+    const localToday = getLocalTodayDate();
+    if (portfolioForm.completion_date > localToday) {
+      setPortfolioMessage({ type: 'error', text: 'Completion date cannot be in the future.' });
+      return;
+    }
+    if (portfolioForm.completion_date < '1990-01-01') {
+      setPortfolioMessage({ type: 'error', text: 'Completion date must be on or after 1990-01-01.' });
       return;
     }
 
@@ -255,11 +277,35 @@ const ProviderDashboard = () => {
 
   // Availability Save
   const handleSaveAvailability = async () => {
-    setAvailSaving(true);
     setAvailMessage(null);
+    const [sh, sm] = (availabilityData.daily_start_time || '09:00').split(':').map(Number);
+    const [eh, em] = (availabilityData.daily_end_time || '18:00').split(':').map(Number);
+    const startMinutes = sh * 60 + sm;
+    const endMinutes = eh * 60 + em;
+    const slotDuration = Number(availabilityData.slot_duration_minutes || 60);
+
+    if (Number.isNaN(startMinutes) || Number.isNaN(endMinutes) || startMinutes >= endMinutes) {
+      setAvailMessage({ type: 'error', text: 'Daily start time must be earlier than daily end time.' });
+      return;
+    }
+    if (endMinutes - startMinutes < slotDuration) {
+      setAvailMessage({
+        type: 'error',
+        text: `Operating hours window (${endMinutes - startMinutes} mins) must be at least ${slotDuration} minutes to generate a slot.`
+      });
+      return;
+    }
+    if (availabilityData.is_accepting_bookings && (!availabilityData.working_days || availabilityData.working_days.length === 0)) {
+      setAvailMessage({ type: 'error', text: 'Select at least one working day while accepting bookings.' });
+      return;
+    }
+    setAvailSaving(true);
     try {
       const res = await api.put('/providers/availability', availabilityData);
       if (res.data?.success) {
+        if (res.data.availability) {
+          setAvailabilityData(res.data.availability);
+        }
         setAvailMessage({ type: 'success', text: 'Availability and slot settings updated successfully.' });
       }
     } catch (err) {
@@ -588,7 +634,7 @@ const ProviderDashboard = () => {
 
               <div className="p-4 rounded-xl bg-slate-50 border border-[#e2e8f0] flex flex-col justify-between">
                 <div className="flex items-center justify-between">
-                  <span className="text-[11px] font-semibold text-[#475569] uppercase">Confirmed No-Shows</span>
+                  <span className="text-[11px] font-semibold text-[#475569] uppercase">Missed Appointments</span>
                   {kpis.reliability.breakdown?.reported_no_shows > 0 && (
                     <span className="text-[10px] font-bold text-amber-600">
                       ({kpis.reliability.breakdown.reported_no_shows} pending)
@@ -605,7 +651,7 @@ const ProviderDashboard = () => {
             <div className="mt-4 p-3 bg-blue-50 rounded-xl border border-blue-200 text-xs text-blue-800 flex items-start space-x-2">
               <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
               <p className="leading-relaxed">
-                <strong>Fair Policy Guarantee:</strong> Customer-initiated cancellations ({kpis.reliability.breakdown?.customer_cancellations || 0}) do <em>not</em> penalize your reliability score. Only cancellations initiated from your portal or confirmed no-shows affect this metric.
+                <strong>Fair Policy Guarantee:</strong> Customer-initiated cancellations ({kpis.reliability.breakdown?.customer_cancellations || 0}) do <em>not</em> penalize your reliability score. Only cancellations initiated from your portal or confirmed missed appointments affect this metric.
               </p>
             </div>
           </div>
@@ -1259,7 +1305,11 @@ const ProviderDashboard = () => {
             <div className="flex space-x-2 max-w-md">
               <input
                 type="date"
-                min={new Date().toISOString().split('T')[0]}
+                min={getLocalTodayDate()}
+                max={(() => {
+                  const d = new Date(Date.now() + 180 * 86400000);
+                  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().split('T')[0];
+                })()}
                 value={newUnavailableDate}
                 onChange={(e) => setNewUnavailableDate(e.target.value)}
                 className="flex-1 px-3.5 py-2 bg-white border border-[#e2e8f0] rounded-xl text-xs text-[#172033] focus:outline-none focus:border-blue-600"
@@ -1267,14 +1317,25 @@ const ProviderDashboard = () => {
               <button
                 type="button"
                 onClick={() => {
-                  if (!newUnavailableDate) return;
-                  const current = availabilityData.unavailable_dates || [];
-                  if (!current.includes(newUnavailableDate)) {
-                    setAvailabilityData({
-                      ...availabilityData,
-                      unavailable_dates: [...current, newUnavailableDate].sort()
-                    });
+                  setAvailMessage(null);
+                  if (!newUnavailableDate) {
+                    setAvailMessage({ type: 'error', text: 'Please select a date before clicking Add Date.' });
+                    return;
                   }
+                  const todayStr = getLocalTodayDate();
+                  if (newUnavailableDate < todayStr) {
+                    setAvailMessage({ type: 'error', text: 'Unavailable date cannot be in the past.' });
+                    return;
+                  }
+                  const current = availabilityData.unavailable_dates || [];
+                  if (current.includes(newUnavailableDate)) {
+                    setAvailMessage({ type: 'error', text: `${newUnavailableDate} is already in your unavailable dates list.` });
+                    return;
+                  }
+                  setAvailabilityData({
+                    ...availabilityData,
+                    unavailable_dates: [...current, newUnavailableDate].sort()
+                  });
                   setNewUnavailableDate('');
                 }}
                 className="btn-secondary px-4 py-2 rounded-xl text-xs font-bold cursor-pointer"
@@ -1382,6 +1443,8 @@ const ProviderDashboard = () => {
                 <input
                   type="date"
                   required
+                  min="1990-01-01"
+                  max={getLocalTodayDate()}
                   value={portfolioForm.completion_date}
                   onChange={(e) => setPortfolioForm({ ...portfolioForm, completion_date: e.target.value })}
                   className="w-full px-3 py-2 bg-white border border-[#e2e8f0] rounded-xl text-sm text-[#172033] focus:outline-none focus:border-blue-600"

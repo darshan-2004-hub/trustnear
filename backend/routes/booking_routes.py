@@ -14,6 +14,7 @@ from models.schema_models import (
 from routes.auth_routes import token_required
 from routes.payment_routes import _get_or_create_payment
 from ml.recalculator import recalculate_provider_trust
+from ml.price_estimator import price_estimator
 from utils.upload_helpers import validate_and_save_image
 from utils.email_service import send_completion_otp_email
 from utils.otp_crypto import encrypt_otp, decrypt_otp
@@ -25,6 +26,11 @@ COMPLETION_UPLOAD_DIR = os.path.join(
   os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
   'uploads',
   'completion'
+)
+PRICE_REVISION_UPLOAD_DIR = os.path.join(
+  os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+  'uploads',
+  'price_revisions'
 )
 
 
@@ -110,16 +116,46 @@ def create_booking(current_user):
     try:
       b_end_time = datetime.strptime(end_time_str, '%H:%M').time()
     except ValueError:
-      b_end_time = (datetime.combine(b_date, b_time) + timedelta(minutes=slot_duration)).time()
+      return jsonify({'success': False, 'message': 'Invalid end_time format (use HH:MM).'}), 400
+    if b_end_time <= b_time:
+      return jsonify({'success': False, 'message': 'End time must be later than start time on the same day.'}), 400
   else:
-    b_end_time = (datetime.combine(b_date, b_time) + timedelta(minutes=slot_duration)).time()
+    end_dt = datetime.combine(b_date, b_time) + timedelta(minutes=slot_duration)
+    if end_dt.date() != b_date:
+      return jsonify({'success': False, 'message': 'Appointment slot cannot extend past midnight.'}), 400
+    b_end_time = end_dt.time()
 
-  # Validation: No booking in the past
+  # Validation: No booking in the past and within 180-day scheduling window
   now_ist = datetime.now(IST)
   today_ist = now_ist.date()
   slot_start_dt = datetime.combine(b_date, b_time)
   if b_date < today_ist or (b_date == today_ist and b_time <= now_ist.time()):
     return jsonify({'success': False, 'message': 'Cannot book an appointment slot in the past.'}), 400
+  if b_date > today_ist + timedelta(days=180):
+    return jsonify({'success': False, 'message': 'Bookings can only be scheduled up to 180 days in advance.'}), 400
+
+  # Validation: Agreed price (optional; if provided, must fall within Fair Market Benchmark)
+  parsed_price = None
+  if agreed_price is not None and str(agreed_price).strip() != '':
+    try:
+      parsed_price = float(agreed_price)
+    except (TypeError, ValueError):
+      return jsonify({'success': False, 'message': 'Invalid agreed_price format.'}), 400
+    if math.isnan(parsed_price) or math.isinf(parsed_price) or parsed_price <= 0 or parsed_price > 500000:
+      return jsonify({'success': False, 'message': 'Agreed price must be between ₹1 and ₹500,000.'}), 400
+    parsed_price = round(parsed_price, 2)
+    benchmark = price_estimator.estimate_price_range(
+      category=service_category,
+      duration_hours=1.5,
+      is_emergency=False
+    )
+    min_fair = benchmark['fair_range_min']
+    max_fair = benchmark['fair_range_max']
+    if parsed_price < min_fair or parsed_price > max_fair:
+      return jsonify({
+        'success': False,
+        'message': f'Estimated initial fee must be between ₹{min_fair} and ₹{max_fair} (Fair Market Benchmark for {service_category}).'
+      }), 400
 
   # Availability rules validation
   if avail:
@@ -127,7 +163,7 @@ def create_booking(current_user):
       return jsonify({'success': False, 'message': 'This provider is currently not accepting new bookings.'}), 400
 
     day_name = b_date.strftime('%A')
-    if avail.working_days and day_name not in avail.working_days:
+    if avail.working_days is not None and day_name not in avail.working_days:
       return jsonify({'success': False, 'message': f'Provider does not operate on {day_name}s.'}), 400
 
     if avail.unavailable_dates and booking_date_str in avail.unavailable_dates:
@@ -179,7 +215,7 @@ def create_booking(current_user):
       customer_address=customer_address,
       customer_latitude=lat,
       customer_longitude=lon,
-      agreed_price=float(agreed_price) if agreed_price else None,
+      agreed_price=parsed_price,
       status='pending'
     )
     db.session.add(new_booking)
@@ -250,6 +286,11 @@ def get_user_bookings(current_user):
 
     arrival_verif = ArrivalVerification.query.filter_by(booking_id=booking.id).first()
     completion_rec = BookingCompletionRecord.query.filter_by(booking_id=booking.id).first()
+    review_rec = Review.query.filter_by(booking_id=booking.id).first()
+    if current_user.role == 'provider' and review_rec and (not review_rec.is_approved_by_admin or review_rec.is_deleted):
+      serialized_review = None
+    else:
+      serialized_review = review_rec.to_dict() if review_rec else None
     revisions = PriceRevision.query.filter_by(booking_id=booking.id).order_by(PriceRevision.created_at.asc()).all()
     rev_dicts = [r.to_dict() for r in revisions]
     pending_rev = next((r for r in rev_dicts if r['status'] == 'pending'), None)
@@ -280,6 +321,7 @@ def get_user_bookings(current_user):
       'no_show_status': no_show.status if no_show else None,
       'arrival_verification': arrival_verif.to_public_summary() if arrival_verif else None,
       'completion_record': completion_rec.to_public_summary() if completion_rec else None,
+      'review': serialized_review,
       'unread_count': unread_count,
       'created_at': booking.created_at.isoformat(),
       'counterpart': {
@@ -349,7 +391,7 @@ def update_booking_status(current_user, booking_id):
     booking.status = new_status
     if new_status == 'cancelled':
       booking.cancelled_by = current_user.id
-      booking.cancellation_reason = cancellation_reason or f"Cancelled by {current_user.role}"
+      booking.cancellation_reason = (cancellation_reason[:255] if cancellation_reason else f"Cancelled by {current_user.role}")
 
     db.session.commit()
 
@@ -436,10 +478,10 @@ def report_booking_no_show(current_user, booking_id):
   and the scheduled appointment time has passed.
   """
   if current_user.role != 'customer':
-    return jsonify({'success': False, 'message': 'Forbidden: Only customers can report provider no-shows.'}), 403
+    return jsonify({'success': False, 'message': 'Forbidden: Only customers can report missed appointments.'}), 403
 
   if getattr(current_user, 'account_status', 'active') == 'suspended':
-    return jsonify({'success': False, 'message': 'Your account is suspended. You cannot submit no-show reports.'}), 403
+    return jsonify({'success': False, 'message': 'Your account is suspended. You cannot submit missed appointment reports.'}), 403
   if getattr(current_user, 'account_status', 'active') == 'deleted':
     return jsonify({'success': False, 'message': 'Account is inactive.'}), 403
 
@@ -451,19 +493,26 @@ def report_booking_no_show(current_user, booking_id):
     return jsonify({'success': False, 'message': 'Forbidden: You are not the customer for this booking.'}), 403
 
   if booking.status == 'completed':
-    return jsonify({'success': False, 'message': 'Cannot report a no-show for a completed booking.'}), 400
+    return jsonify({'success': False, 'message': 'Cannot report a missed appointment for a completed booking.'}), 400
 
   now_ist_dt = datetime.now(IST).replace(tzinfo=None)
   apt_datetime = datetime.combine(booking.booking_date, booking.booking_time)
   if apt_datetime >= now_ist_dt:
-    return jsonify({'success': False, 'message': 'Cannot report a no-show before the scheduled appointment time.'}), 400
+    return jsonify({'success': False, 'message': 'Cannot report a missed appointment before the scheduled appointment time.'}), 400
 
   existing_report = ProviderNoShow.query.filter_by(booking_id=booking.id).first()
   if existing_report:
-    return jsonify({'success': False, 'message': 'A no-show report has already been submitted for this booking.'}), 400
+    return jsonify({'success': False, 'message': 'A missed appointment report has already been submitted for this booking.'}), 400
 
   data = request.get_json() or {}
-  reason = data.get('reason', '').strip() or 'Provider did not arrive for scheduled appointment.'
+  raw_reason = data.get('reason')
+  reason = (raw_reason or '').strip() if raw_reason is not None else ''
+  if raw_reason is not None and len(reason) < 3:
+    return jsonify({'success': False, 'message': 'Please provide a clear reason (at least 3 characters).'}), 400
+  if len(reason) > 500:
+    return jsonify({'success': False, 'message': 'Reason must be 500 characters or fewer.'}), 400
+  if not reason:
+    reason = 'Provider did not arrive for scheduled appointment.'
 
   try:
     report = ProviderNoShow(
@@ -478,7 +527,7 @@ def report_booking_no_show(current_user, booking_id):
 
     return jsonify({
       'success': True,
-      'message': 'No-show report submitted successfully for administrative review.',
+      'message': 'Missed appointment report submitted successfully for administrative review.',
       'report': report.to_dict()
     }), 201
   except Exception as e:
@@ -656,6 +705,7 @@ def get_booking_lifecycle(current_user, booking_id):
   completion_rec = BookingCompletionRecord.query.filter_by(booking_id=booking.id).first()
   payment = Payment.query.filter_by(booking_id=booking.id).first()
   review = Review.query.filter_by(booking_id=booking.id, is_deleted=False).first()
+  price_revisions = PriceRevision.query.filter_by(booking_id=booking.id).order_by(PriceRevision.created_at.asc()).all()
 
   completion_payload = completion_rec.to_public_summary() if completion_rec else None
   if (
@@ -697,6 +747,7 @@ def get_booking_lifecycle(current_user, booking_id):
     'provider_portfolio': [p.to_dict() for p in portfolio_items],
     'arrival_verification': arrival_verif.to_public_summary() if arrival_verif else None,
     'completion_evidence': completion_payload,
+    'price_revisions': [r.to_dict() for r in price_revisions],
     'payment': payment.to_dict() if payment else None,
     'review': review.to_dict() if review else None,
   }), 200
@@ -1001,18 +1052,36 @@ def request_price_revision(current_user, booking_id):
   if existing_pending:
     return jsonify({'success': False, 'message': 'A price revision request is already pending customer approval.'}), 409
 
-  data = request.get_json(silent=True) or {}
+  json_data = request.get_json(silent=True) or {}
+  raw_amount = request.form.get('additional_amount') if 'additional_amount' in request.form else json_data.get('additional_amount')
+  raw_reason = request.form.get('reason') if 'reason' in request.form else json_data.get('reason')
+
   try:
-    additional_amount = float(data.get('additional_amount'))
+    additional_amount = float(raw_amount)
   except (TypeError, ValueError):
     return jsonify({'success': False, 'message': 'Valid additional amount is required.'}), 400
 
-  if math.isnan(additional_amount) or additional_amount <= 0 or additional_amount > 50000:
+  if math.isnan(additional_amount) or math.isinf(additional_amount) or additional_amount <= 0 or additional_amount > 50000:
     return jsonify({'success': False, 'message': 'Additional amount must be between ₹1 and ₹50,000.'}), 400
 
-  reason = (data.get('reason') or '').strip()
-  if len(reason) < 3:
-    return jsonify({'success': False, 'message': 'Please provide a clear reason (e.g., spare parts needed).'}), 400
+  reason = (raw_reason or '').strip()
+  if len(reason) < 3 or len(reason) > 255:
+    return jsonify({'success': False, 'message': 'Please provide a clear reason between 3 and 255 characters (e.g., spare parts needed).'}), 400
+
+  file = request.files.get('proof_image') or request.files.get('image') or request.files.get('file')
+  if not file:
+    return jsonify({
+      'success': False,
+      'message': 'Proof image (photo of faulty part, spare part MRP, or hardware bill) is required for price revisions.'
+    }), 400
+
+  ok, upload_payload, upload_status = validate_and_save_image(
+    file,
+    PRICE_REVISION_UPLOAD_DIR,
+    '/api/uploads/price_revisions'
+  )
+  if not ok:
+    return jsonify(upload_payload), upload_status
 
   base_price = float(booking.agreed_price or 0.0)
   proposed_total = round(base_price + additional_amount, 2)
@@ -1026,6 +1095,7 @@ def request_price_revision(current_user, booking_id):
       additional_amount=round(additional_amount, 2),
       proposed_total=proposed_total,
       reason=reason[:255],
+      proof_image_url=upload_payload['image_url'],
       status='pending'
     )
     db.session.add(rev)

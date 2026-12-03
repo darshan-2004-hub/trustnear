@@ -85,6 +85,15 @@ const BookingLifecycleModal = ({
       setEvidenceMsg({ success: false, text: 'Please select an after-service photograph.' });
       return;
     }
+    const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+    if (!allowedTypes.includes(imageFile.type)) {
+      setEvidenceMsg({ success: false, text: 'Only JPG, PNG, or WEBP photographs are supported.' });
+      return;
+    }
+    if (imageFile.size > 5 * 1024 * 1024) {
+      setEvidenceMsg({ success: false, text: 'Photograph must be 5MB or smaller.' });
+      return;
+    }
     if (description.trim().length < 5) {
       setEvidenceMsg({ success: false, text: 'Please enter at least 5 characters describing the completed work.' });
       return;
@@ -168,6 +177,7 @@ const BookingLifecycleModal = ({
   const booking = data?.booking;
   const arrival = data?.arrival_verification;
   const evidence = data?.completion_evidence;
+  const priceRevisions = data?.price_revisions || [];
   const portfolio = data?.provider_portfolio || [];
   const payment = data?.payment;
   const review = data?.review;
@@ -495,6 +505,54 @@ const BookingLifecycleModal = ({
                   </p>
                 )}
               </div>
+
+              {/* Price Revisions & Supporting Proof */}
+              {priceRevisions.length > 0 && (
+                <div className="p-4 rounded-2xl border border-[#e2e8f0] space-y-2.5">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#172033] flex items-center space-x-1.5">
+                    <ImageIcon className="w-4 h-4 text-amber-600" />
+                    <span>Price Revisions & Proof Evidence</span>
+                  </span>
+                  <div className="space-y-2.5">
+                    {priceRevisions.map((rev) => (
+                      <div key={rev.id} className="p-3 rounded-xl bg-slate-50 border border-[#e2e8f0] flex flex-col sm:flex-row gap-3 items-start">
+                        {rev.proof_image_url && (
+                          <a
+                            href={rev.proof_image_url.startsWith('http') ? rev.proof_image_url : `${API_ORIGIN}${rev.proof_image_url}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="shrink-0 block rounded-lg overflow-hidden border border-[#e2e8f0] bg-white hover:opacity-90"
+                            title="Open proof image"
+                          >
+                            <img
+                              src={rev.proof_image_url.startsWith('http') ? rev.proof_image_url : `${API_ORIGIN}${rev.proof_image_url}`}
+                              alt={`Revision #${rev.id} proof`}
+                              className="w-20 h-20 object-cover"
+                            />
+                          </a>
+                        )}
+                        <div className="flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="font-bold text-[#172033]">
+                              +₹{parseFloat(rev.additional_amount || 0).toFixed(0)} (Total: ₹{parseFloat(rev.proposed_total || 0).toFixed(0)})
+                            </span>
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase border ${
+                              rev.status === 'approved'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                : rev.status === 'rejected'
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-amber-50 text-amber-700 border-amber-200'
+                            }`}>
+                              {rev.status}
+                            </span>
+                          </div>
+                          <p className="text-[#475569]">{rev.reason}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* 4. Provider Portfolio Showcase (Previous Work Only) */}
               {!isProvider && (

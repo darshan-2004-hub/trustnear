@@ -97,6 +97,14 @@ const CustomerProfile = () => {
       return;
     }
 
+    if (profileData.phone.trim()) {
+      const cleanPhone = profileData.phone.replace(/[\s\-\+\(\)]/g, '');
+      if (!/^\d{10,15}$/.test(cleanPhone)) {
+        setProfileError('Please provide a valid 10 to 15 digit mobile number.');
+        return;
+      }
+    }
+
     setProfileSaving(true);
     try {
       const res = await api.patch('/auth/profile', {

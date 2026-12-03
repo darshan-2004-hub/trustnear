@@ -227,7 +227,7 @@ const AdminDashboard = () => {
                 : 'text-[#475569] hover:text-emerald-800 hover:bg-emerald-50/80'
             }`}
           >
-            <span>No-Shows</span>
+            <span>Missed Appointments</span>
             {stats.pending_no_shows_count > 0 && (
               <span className="px-1.5 py-0.2 rounded-full bg-amber-500 text-white text-[10px] font-black">
                 {stats.pending_no_shows_count}
@@ -302,7 +302,7 @@ const AdminDashboard = () => {
                       <AlertOctagon className="w-5 h-5" />
                     </div>
                     <div>
-                      <p className="font-bold text-[#172033]">{stats.pending_no_shows_count} reported no-show incident(s)</p>
+                      <p className="font-bold text-[#172033]">{stats.pending_no_shows_count} reported missed appointment(s)</p>
                       <p className="text-[#475569]">Customer reports awaiting administrative validation.</p>
                     </div>
                   </div>

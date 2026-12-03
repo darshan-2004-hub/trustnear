@@ -29,8 +29,16 @@ import {
   FileText,
   TrendingUp,
   ChevronRight,
-  Phone
+  Phone,
+  Upload,
+  Image as ImageIcon
 } from 'lucide-react';
+
+const API_ORIGIN = 'http://localhost:5000';
+const resolveImageUrl = (url) => {
+  if (!url) return null;
+  return url.startsWith('http') ? url : `${API_ORIGIN}${url}`;
+};
 
 const STATUS_PILLS = {
   pending: { bg: 'bg-amber-50 text-amber-700 border-amber-200', label: 'Pending Approval' },
@@ -65,6 +73,8 @@ const Bookings = () => {
   const [revisionModalBooking, setRevisionModalBooking] = useState(null);
   const [revisionAmount, setRevisionAmount] = useState('');
   const [revisionReason, setRevisionReason] = useState('');
+  const [revisionProofFile, setRevisionProofFile] = useState(null);
+  const [revisionProofPreview, setRevisionProofPreview] = useState('');
   const [revisionError, setRevisionError] = useState('');
   const [revisionLoading, setRevisionLoading] = useState(false);
   const [revisionRespondLoading, setRevisionRespondLoading] = useState(null);
@@ -202,6 +212,12 @@ const Bookings = () => {
       }
     } catch (err) {
       console.error('Failed to update status:', err);
+      setToastNotification({
+        title: 'Action Failed',
+        message: err.response?.data?.message || 'Unable to update booking status.',
+        type: 'error'
+      });
+      setTimeout(() => setToastNotification(null), 5000);
     } finally {
       setActionLoading(null);
       setCancellationBooking(null);
@@ -286,25 +302,58 @@ const Bookings = () => {
     );
   };
 
+  const handleRevisionProofChange = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) {
+      setRevisionProofFile(null);
+      setRevisionProofPreview('');
+      return;
+    }
+    const allowed = ['image/jpeg', 'image/png', 'image/webp', 'image/jpg'];
+    if (!allowed.includes(file.type)) {
+      setRevisionError('Please upload a valid JPG, PNG, or WEBP proof image.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setRevisionError('Proof image must be smaller than 5 MB.');
+      e.target.value = '';
+      return;
+    }
+    setRevisionError('');
+    setRevisionProofFile(file);
+    const reader = new FileReader();
+    reader.onloadend = () => setRevisionProofPreview(reader.result || '');
+    reader.readAsDataURL(file);
+  };
+
   const handleRequestRevision = async (e) => {
     e.preventDefault();
     if (!revisionModalBooking) return;
     setRevisionError('');
     const amt = parseFloat(revisionAmount);
-    if (Number.isNaN(amt) || amt <= 0) {
-      setRevisionError('Please enter a valid positive amount.');
+    if (Number.isNaN(amt) || amt < 1 || amt > 50000) {
+      setRevisionError('Additional amount must be between ₹1 and ₹50,000.');
       return;
     }
     if (revisionReason.trim().length < 3) {
       setRevisionError('Please specify the parts or additional work reason.');
       return;
     }
+    if (!revisionProofFile) {
+      setRevisionError('Please upload a proof photo (faulty part, spare part MRP, or hardware bill) for customer verification.');
+      return;
+    }
 
     setRevisionLoading(true);
     try {
-      const res = await api.post(`/bookings/${revisionModalBooking.id}/price-revision`, {
-        additional_amount: amt,
-        reason: revisionReason.trim()
+      const formData = new FormData();
+      formData.append('additional_amount', String(amt));
+      formData.append('reason', revisionReason.trim());
+      formData.append('proof_image', revisionProofFile);
+
+      const res = await api.post(`/bookings/${revisionModalBooking.id}/price-revision`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
       });
       if (res.data?.success) {
         const rev = res.data.price_revision;
@@ -321,13 +370,15 @@ const Bookings = () => {
         );
         setToastNotification({
           title: 'Price Revision Sent',
-          message: `Requested +₹${amt.toFixed(0)} for customer approval.`,
+          message: `Requested +₹${amt.toFixed(0)} with proof image for customer approval.`,
           type: 'info'
         });
         setTimeout(() => setToastNotification(null), 5000);
         setRevisionModalBooking(null);
         setRevisionAmount('');
         setRevisionReason('');
+        setRevisionProofFile(null);
+        setRevisionProofPreview('');
       }
     } catch (err) {
       setRevisionError(err.response?.data?.message || 'Failed to submit price revision.');
@@ -369,6 +420,12 @@ const Bookings = () => {
       }
     } catch (err) {
       console.error('Failed to respond to price revision:', err);
+      setToastNotification({
+        title: 'Update Failed',
+        message: err.response?.data?.message || 'Failed to submit price revision decision.',
+        type: 'error'
+      });
+      setTimeout(() => setToastNotification(null), 5000);
     } finally {
       setRevisionRespondLoading(null);
     }
@@ -377,15 +434,19 @@ const Bookings = () => {
   const handleReportNoShow = async (e) => {
     e.preventDefault();
     if (!noShowBooking) return;
-    setNoShowLoading(true);
     setNoShowError('');
+    if (noShowReason.trim().length < 5) {
+      setNoShowError('Please describe what happened (at least 5 characters).');
+      return;
+    }
+    setNoShowLoading(true);
     try {
       const res = await api.post(`/bookings/${noShowBooking.id}/report-no-show`, {
-        reason: noShowReason.trim() || 'Provider did not arrive for scheduled appointment.'
+        reason: noShowReason.trim()
       });
       if (res.data?.success) {
         setToastNotification({
-          title: 'No-Show Reported',
+          title: 'Missed Appointment Reported',
           message: 'Your report has been logged and queued for administrative review.'
         });
         setNoShowBooking(null);
@@ -393,7 +454,7 @@ const Bookings = () => {
         fetchBookings();
       }
     } catch (err) {
-      setNoShowError(err.response?.data?.message || 'Failed to submit no-show report.');
+      setNoShowError(err.response?.data?.message || 'Failed to submit missed appointment report.');
     } finally {
       setNoShowLoading(false);
     }
@@ -818,6 +879,8 @@ const Bookings = () => {
                                 setRevisionModalBooking(b);
                                 setRevisionAmount('');
                                 setRevisionReason('');
+                                setRevisionProofFile(null);
+                                setRevisionProofPreview('');
                                 setRevisionError('');
                               }}
                               className="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 font-bold text-xs cursor-pointer inline-flex items-center space-x-1"
@@ -872,21 +935,52 @@ const Bookings = () => {
 
                           {/* CUSTOMER ACTIONS */}
                           {isCustomer && b.pending_price_revision && (
-                            <div className="w-full mt-2 p-3 rounded-xl bg-amber-50/90 border border-amber-200 text-xs space-y-2">
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div>
-                                  <p className="font-bold text-amber-900">
-                                    Extra Parts / Price Revision Request (+₹{parseFloat(b.pending_price_revision.additional_amount).toFixed(0)})
-                                  </p>
-                                  <p className="text-[11px] text-amber-800 mt-0.5">
-                                    Reason: {b.pending_price_revision.reason}
-                                  </p>
-                                  <p className="text-[11px] text-[#475569] mt-0.5">
-                                    Base: ₹{parseFloat(b.pending_price_revision.original_price).toFixed(0)} → New Total:{' '}
-                                    <span className="font-bold text-[#172033]">
-                                      ₹{parseFloat(b.pending_price_revision.proposed_total).toFixed(0)}
-                                    </span>
-                                  </p>
+                            <div className="w-full mt-2 p-3 rounded-xl bg-amber-50/90 border border-amber-200 text-xs space-y-2.5">
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="flex items-start space-x-3">
+                                  {b.pending_price_revision.proof_image_url && (
+                                    <a
+                                      href={resolveImageUrl(b.pending_price_revision.proof_image_url)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="shrink-0 block rounded-lg overflow-hidden border border-amber-300 bg-white hover:opacity-90 transition"
+                                      title="Click to inspect full-size parts/bill proof"
+                                    >
+                                      <img
+                                        src={resolveImageUrl(b.pending_price_revision.proof_image_url)}
+                                        alt="Price revision proof"
+                                        className="w-16 h-16 object-cover"
+                                      />
+                                    </a>
+                                  )}
+                                  <div>
+                                    <p className="font-bold text-amber-900">
+                                      Extra Parts / Price Revision Request (+₹{parseFloat(b.pending_price_revision.additional_amount).toFixed(0)})
+                                    </p>
+                                    <p className="text-[11px] text-amber-800 mt-0.5">
+                                      Reason: {b.pending_price_revision.reason}
+                                    </p>
+                                    <p className="text-[11px] text-[#475569] mt-0.5">
+                                      Base: ₹{parseFloat(b.pending_price_revision.original_price).toFixed(0)} → New Total:{' '}
+                                      <span className="font-bold text-[#172033]">
+                                        ₹{parseFloat(b.pending_price_revision.proposed_total).toFixed(0)}
+                                      </span>
+                                      {b.pending_price_revision.proof_image_url && (
+                                        <>
+                                          {' · '}
+                                          <a
+                                            href={resolveImageUrl(b.pending_price_revision.proof_image_url)}
+                                            target="_blank"
+                                            rel="noreferrer"
+                                            className="text-blue-600 hover:underline font-semibold inline-flex items-center space-x-1"
+                                          >
+                                            <ImageIcon className="w-3 h-3 inline mr-0.5" />
+                                            <span>View Proof Photo</span>
+                                          </a>
+                                        </>
+                                      )}
+                                    </p>
+                                  </div>
                                 </div>
                                 <div className="flex items-center space-x-2">
                                   <button
@@ -912,14 +1006,24 @@ const Bookings = () => {
                             <div className="w-full mt-1.5 px-3 py-1.5 rounded-xl bg-emerald-50/70 border border-emerald-200 text-[11px] text-emerald-800 flex flex-wrap items-center gap-x-2">
                               <span className="font-bold">Approved Extras:</span>
                               {b.approved_extras.map((ex) => (
-                                <span key={ex.id}>
-                                  +₹{parseFloat(ex.additional_amount).toFixed(0)} ({ex.reason})
+                                <span key={ex.id} className="inline-flex items-center space-x-1">
+                                  <span>+₹{parseFloat(ex.additional_amount).toFixed(0)} ({ex.reason})</span>
+                                  {ex.proof_image_url && (
+                                    <a
+                                      href={resolveImageUrl(ex.proof_image_url)}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="text-blue-700 underline font-semibold"
+                                    >
+                                      [Proof]
+                                    </a>
+                                  )}
                                 </span>
                               ))}
                             </div>
                           )}
 
-                          {isCustomer && b.status === 'completed' && (
+                          {isCustomer && b.status === 'completed' && !b.review && (
                             <button
                               onClick={() => setSelectedReviewBooking(b)}
                               className="px-3 py-1.5 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 font-bold text-xs inline-flex items-center space-x-1 cursor-pointer"
@@ -927,6 +1031,33 @@ const Bookings = () => {
                               <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                               <span>Rate Service</span>
                             </button>
+                          )}
+
+                          {isCustomer && b.status === 'completed' && b.review && (
+                            b.review.is_deleted ? (
+                              <span
+                                className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 border border-slate-200 font-semibold text-xs inline-flex items-center space-x-1"
+                                title={b.review.moderation_reason || 'Removed by admin'}
+                              >
+                                <AlertTriangle className="w-3.5 h-3.5 text-slate-500" />
+                                <span>Review Removed</span>
+                              </span>
+                            ) : b.review.is_suspicious && !b.review.is_approved_by_admin ? (
+                              <div className="w-full mt-1.5 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-start space-x-2">
+                                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                                <div>
+                                  <span className="font-bold">Review Flagged for Admin Moderation</span>
+                                  {b.review.flag_reason && (
+                                    <p className="text-[11px] text-amber-700 mt-0.5">{b.review.flag_reason}</p>
+                                  )}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-xs inline-flex items-center space-x-1">
+                                <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+                                <span>Reviewed ({b.review.rating}/5)</span>
+                              </span>
+                            )
                           )}
 
                           {isCustomer && b.status === 'pending' && (
@@ -939,19 +1070,19 @@ const Bookings = () => {
                             </button>
                           )}
 
-                          {/* Report No-Show: shown after appointment time has passed and not yet reported */}
+                          {/* Report Missed Appointment: shown after appointment time has passed and not yet reported */}
                           {isCustomer && b.can_report_no_show && !b.no_show_status && (
                             <button
                               onClick={() => { setNoShowBooking(b); setNoShowReason('Provider did not arrive for scheduled appointment.'); setNoShowError(''); }}
                               className="px-2.5 py-1.5 text-orange-600 hover:bg-orange-50 border border-orange-200 rounded-xl font-medium text-[11px] inline-flex items-center space-x-1 cursor-pointer"
-                              title="Report provider did not show up"
+                              title="Report missed appointment"
                             >
                               <AlertTriangle className="w-3.5 h-3.5" />
-                              <span>No-Show</span>
+                              <span>Report Absence</span>
                             </button>
                           )}
 
-                          {/* Already-reported no-show badge */}
+                          {/* Already-reported absence badge */}
                           {isCustomer && b.no_show_status && (
                             <span className={`px-2 py-1 rounded-full text-[10px] font-bold border inline-flex items-center space-x-1 ${
                               b.no_show_status === 'confirmed'
@@ -961,7 +1092,7 @@ const Bookings = () => {
                                 : 'bg-orange-50 text-orange-700 border-orange-200'
                             }`}>
                               <AlertTriangle className="w-3 h-3" />
-                              <span>No-Show: {b.no_show_status}</span>
+                              <span>Absence Report: {b.no_show_status}</span>
                             </span>
                           )}
                         </td>
@@ -1052,9 +1183,12 @@ const Bookings = () => {
                 </button>
                 <button
                   type="button"
-                  disabled={actionLoading === cancellationBooking.id}
+                  disabled={
+                    actionLoading === cancellationBooking.id ||
+                    (cancellationReason === 'Other reason' && customReason.trim().length < 3)
+                  }
                   onClick={() => {
-                    const finalReason = cancellationReason === 'Other reason' && customReason.trim()
+                    const finalReason = cancellationReason === 'Other reason'
                       ? customReason.trim()
                       : cancellationReason;
                     handleStatusUpdate(cancellationBooking.id, 'cancelled', finalReason);
@@ -1076,7 +1210,7 @@ const Bookings = () => {
             <div className="flex items-start justify-between pb-3 border-b border-[#e2e8f0]">
               <div className="flex items-center space-x-2 text-orange-600">
                 <AlertTriangle className="w-5 h-5" />
-                <h3 className="text-base font-bold text-[#172033]">Report Provider No-Show</h3>
+                <h3 className="text-base font-bold text-[#172033]">Report Missed Appointment</h3>
               </div>
               <button
                 onClick={() => setNoShowBooking(null)}
@@ -1133,7 +1267,7 @@ const Bookings = () => {
                   disabled={noShowLoading}
                   className="flex-1 py-2.5 bg-orange-500 hover:bg-orange-600 text-white font-bold rounded-xl text-xs transition disabled:opacity-50 cursor-pointer shadow-sm"
                 >
-                  {noShowLoading ? 'Submitting...' : 'Submit No-Show Report'}
+                  {noShowLoading ? 'Submitting...' : 'Submit Absence Report'}
                 </button>
               </div>
             </form>
@@ -1144,14 +1278,14 @@ const Bookings = () => {
       {/* Provider Price Revision Modal */}
       {revisionModalBooking && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
           onClick={() => setRevisionModalBooking(null)}
         >
           <div
-            className="bg-white rounded-2xl border border-amber-200 max-w-md w-full p-6 shadow-2xl space-y-4"
+            className="bg-white rounded-2xl border border-amber-200 max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl my-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+            <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-slate-100 shrink-0">
               <div>
                 <h3 className="text-base font-bold text-[#172033]">Request Extra Parts / Price Revision</h3>
                 <p className="text-xs text-[#475569]">
@@ -1159,6 +1293,7 @@ const Bookings = () => {
                 </p>
               </div>
               <button
+                type="button"
                 onClick={() => setRevisionModalBooking(null)}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
@@ -1166,50 +1301,83 @@ const Bookings = () => {
               </button>
             </div>
 
-            <form onSubmit={handleRequestRevision} className="space-y-4 text-xs">
-              {revisionError && (
-                <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-medium">
-                  {revisionError}
-                </div>
-              )}
-
-              <div>
-                <label className="block font-bold text-[#475569] uppercase text-[10px] mb-1">
-                  Additional Amount (₹)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="50000"
-                  step="1"
-                  required
-                  value={revisionAmount}
-                  onChange={(e) => setRevisionAmount(e.target.value)}
-                  placeholder="e.g. 350"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-[#172033] focus:bg-white focus:outline-none focus:border-emerald-600"
-                />
-                {revisionAmount > 0 && (
-                  <p className="text-[11px] text-emerald-700 font-semibold mt-1">
-                    Proposed New Total: ₹{(parseFloat(revisionModalBooking.agreed_price || 0) + (parseFloat(revisionAmount) || 0)).toFixed(2)}
-                  </p>
+            <form onSubmit={handleRequestRevision} className="flex flex-col flex-1 min-h-0 text-xs">
+              <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+                {revisionError && (
+                  <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-medium">
+                    {revisionError}
+                  </div>
                 )}
+
+                <div>
+                  <label className="block font-bold text-[#475569] uppercase text-[10px] mb-1">
+                    Additional Amount (₹) <span className="text-rose-500">*</span>
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="50000"
+                    step="1"
+                    required
+                    value={revisionAmount}
+                    onChange={(e) => setRevisionAmount(e.target.value)}
+                    placeholder="e.g. 350"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm text-[#172033] focus:bg-white focus:outline-none focus:border-emerald-600"
+                  />
+                  {revisionAmount > 0 && (
+                    <p className="text-[11px] text-emerald-700 font-semibold mt-1">
+                      Proposed New Total: ₹{(parseFloat(revisionModalBooking.agreed_price || 0) + (parseFloat(revisionAmount) || 0)).toFixed(2)}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#475569] uppercase text-[10px] mb-1">
+                    Parts / Additional Work Reason <span className="text-rose-500">*</span>
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    value={revisionReason}
+                    onChange={(e) => setRevisionReason(e.target.value)}
+                    placeholder="e.g. Replaced burnt 16A MCB + 2m copper wire"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-[#172033] focus:bg-white focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-bold text-[#475569] uppercase text-[10px] mb-1">
+                    Proof Photo / Hardware Bill <span className="text-rose-500">*</span>
+                  </label>
+                  <p className="text-[11px] text-[#475569] mb-2">
+                    Upload a clear photo of the faulty part, spare part MRP box, or store receipt for customer verification.
+                  </p>
+                  <label className="flex flex-col items-center justify-center p-3.5 border-2 border-dashed border-amber-300 rounded-xl bg-amber-50/40 hover:bg-amber-50 cursor-pointer transition">
+                    <Upload className="w-5 h-5 text-amber-600 mb-1" />
+                    <span className="font-semibold text-[#172033]">
+                      {revisionProofFile ? revisionProofFile.name : 'Choose JPG, PNG, or WEBP proof image'}
+                    </span>
+                    <span className="text-[10px] text-[#475569] mt-0.5">Max 5 MB</span>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleRevisionProofChange}
+                      className="hidden"
+                    />
+                  </label>
+                  {revisionProofPreview && (
+                    <div className="mt-2 rounded-xl overflow-hidden border border-[#e2e8f0] bg-slate-50">
+                      <img
+                        src={revisionProofPreview}
+                        alt="Proof preview"
+                        className="w-full h-36 object-cover"
+                      />
+                    </div>
+                  )}
+                </div>
               </div>
 
-              <div>
-                <label className="block font-bold text-[#475569] uppercase text-[10px] mb-1">
-                  Parts / Additional Work Reason
-                </label>
-                <textarea
-                  rows={3}
-                  required
-                  value={revisionReason}
-                  onChange={(e) => setRevisionReason(e.target.value)}
-                  placeholder="e.g. Replaced burnt 16A MCB + 2m copper wire"
-                  className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-[#172033] focus:bg-white focus:outline-none focus:border-emerald-600"
-                />
-              </div>
-
-              <div className="flex space-x-2 pt-1">
+              <div className="flex space-x-2 px-6 py-4 border-t border-slate-100 bg-slate-50/70 shrink-0">
                 <button
                   type="button"
                   onClick={() => setRevisionModalBooking(null)}
@@ -1245,7 +1413,6 @@ const Bookings = () => {
           onClose={() => setSelectedReviewBooking(null)}
           onReviewSubmitted={() => {
             fetchBookings();
-            setSelectedReviewBooking(null);
           }}
         />
       )}

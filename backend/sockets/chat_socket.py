@@ -53,6 +53,9 @@ def register_chat_socket(socketio):
         if not user_id or not booking_id or not content:
             emit('chat_error', {'message': 'Cannot send empty message or missing credentials.'})
             return
+        if len(content) > 2000:
+            emit('chat_error', {'message': 'Message cannot exceed 2000 characters.'})
+            return
 
         booking = Booking.query.get(booking_id)
         if not booking or (user_id != booking.customer_id and user_id != booking.provider_id):

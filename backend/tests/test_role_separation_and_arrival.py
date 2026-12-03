@@ -4,6 +4,7 @@ Uses an isolated in-memory SQLite database so live MySQL records are never touch
 """
 import os
 import sys
+import io
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -207,15 +208,31 @@ class RoleSeparationAndArrivalTestCase(unittest.TestCase):
             403
         )
 
-        # 4. Provider requests +₹300 for extra parts
-        rev_res = self.client.post(
+        # 4a. Provider price revision without proof image must be rejected (400)
+        no_proof_res = self.client.post(
             f'/api/bookings/{bid}/price-revision',
             json={'additional_amount': 300, 'reason': 'Replaced 16A MCB + 2m wire'},
             headers=self._hdr(self.prov1_token)
         )
+        self.assertEqual(no_proof_res.status_code, 400)
+
+        # 4b. Provider requests +₹300 for extra parts with required proof image
+        buf = io.BytesIO(b'\x89PNG\r\n\x1a\n' + b'\x00' * 32)
+        rev_res = self.client.post(
+            f'/api/bookings/{bid}/price-revision',
+            data={
+                'additional_amount': '300',
+                'reason': 'Replaced 16A MCB + 2m wire',
+                'proof_image': (buf, 'mcb_proof.png')
+            },
+            content_type='multipart/form-data',
+            headers=self._hdr(self.prov1_token)
+        )
         self.assertEqual(rev_res.status_code, 201)
-        rev_id = rev_res.get_json()['price_revision']['id']
-        self.assertEqual(rev_res.get_json()['price_revision']['proposed_total'], 800.0)
+        rev_payload = rev_res.get_json()['price_revision']
+        rev_id = rev_payload['id']
+        self.assertEqual(rev_payload['proposed_total'], 800.0)
+        self.assertTrue(rev_payload.get('proof_image_url', '').startswith('/api/uploads/price_revisions/'))
 
         # 5. Duplicate pending request blocked (409)
         self.assertEqual(

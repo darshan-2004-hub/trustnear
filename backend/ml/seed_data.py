@@ -95,6 +95,7 @@ sample_providers = [
 def seed_database():
     with app.app_context():
         print("Starting TrustNear Database Seeding with ML Trust Scores...")
+        db.create_all()
         for pdata in sample_providers:
             existing = User.query.filter_by(email=pdata["email"]).first()
             if existing:

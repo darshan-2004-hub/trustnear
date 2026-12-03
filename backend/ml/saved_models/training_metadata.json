@@ -1,32 +1,33 @@
 {
-  "trained_at": "2026-11-25T16:24:23.137093+00:00",
+  "trained_at": "2026-12-02T07:33:27.817959+00:00",
   "source_preference": "hybrid",
   "trust_model": {
-    "model_path": "C:\\Users\\darsh\\trustnear\\backend\\ml\\saved_models\\trust_model.joblib",
-    "explainer_path": "C:\\Users\\darsh\\trustnear\\backend\\ml\\saved_models\\trust_explainer.joblib",
+    "model_path": "C:\\Users\\lasly\\Trustnear\\trustnear\\backend\\ml\\saved_models\\trust_model.joblib",
+    "explainer_path": "C:\\Users\\lasly\\Trustnear\\trustnear\\backend\\ml\\saved_models\\trust_explainer.joblib",
     "test_metrics": {
-      "mae": 0.0009,
-      "rmse": 0.0009,
-      "r2": 0.0
+      "mae": 1.976,
+      "rmse": 2.5081,
+      "r2": 0.9775
     },
-    "train_samples": 27,
-    "test_samples": 7,
-    "real_samples": 34,
-    "synthetic_samples": 0,
+    "train_samples": 488,
+    "test_samples": 122,
+    "real_samples": 10,
+    "synthetic_samples": 600,
     "data_sources": [
+      "synthetic_benchmark_v1",
       "mysql_production"
     ]
   },
   "price_model": {
-    "model_path": "C:\\Users\\darsh\\trustnear\\backend\\ml\\saved_models\\price_model.joblib",
+    "model_path": "C:\\Users\\lasly\\Trustnear\\trustnear\\backend\\ml\\saved_models\\price_model.joblib",
     "test_metrics": {
-      "mae": 48.211,
-      "rmse": 73.0905,
-      "r2": -0.0309
+      "mae": 344.6648,
+      "rmse": 480.5176,
+      "r2": -0.3175
     },
-    "train_samples": 54,
-    "test_samples": 14,
-    "real_samples": 68,
+    "train_samples": 26,
+    "test_samples": 7,
+    "real_samples": 33,
     "synthetic_samples": 0,
     "data_sources": [
       "mysql_production_bookings",

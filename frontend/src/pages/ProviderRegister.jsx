@@ -66,9 +66,9 @@ const ProviderRegister = () => {
       errs.email = 'Please provide a valid business email address.';
     }
 
-    const cleanPhone = phone.replace(/[\s\-\+]/g, '');
-    if (!phone.trim() || cleanPhone.length < 10) {
-      errs.phone = 'Please provide a valid 10-digit mobile number.';
+    const cleanPhone = phone.replace(/[\s\-\+\(\)]/g, '');
+    if (!phone.trim() || !/^\d{10,15}$/.test(cleanPhone)) {
+      errs.phone = 'Please provide a valid 10 to 15 digit mobile number.';
     }
 
     if (!password || password.length < 6) {
@@ -79,8 +79,14 @@ const ProviderRegister = () => {
       errs.confirmPassword = 'Passwords do not match.';
     }
 
-    if (!hourlyRate || Number(hourlyRate) < 50) {
-      errs.hourlyRate = 'Standard hourly rate must be at least ₹50.';
+    const expVal = Number(experienceYears);
+    if (experienceYears === '' || Number.isNaN(expVal) || !Number.isInteger(expVal) || expVal < 0 || expVal > 60) {
+      errs.experienceYears = 'Experience years must be a whole number between 0 and 60.';
+    }
+
+    const rateVal = Number(hourlyRate);
+    if (!hourlyRate || Number.isNaN(rateVal) || rateVal < 50 || rateVal > 50000) {
+      errs.hourlyRate = 'Standard hourly rate must be between ₹50 and ₹50,000.';
     }
 
     if (!serviceAddress.trim()) {
@@ -323,12 +329,15 @@ const ProviderRegister = () => {
                   <input
                     type="number"
                     min="0"
-                    max="50"
+                    max="60"
                     required
                     value={experienceYears}
                     onChange={(e) => setExperienceYears(e.target.value)}
-                    className="w-full px-3 py-2 bg-white border border-[#e2e8f0] rounded-xl text-sm text-[#172033] focus:outline-none focus:border-[#2563eb] transition"
+                    className={`w-full px-3 py-2 bg-white border rounded-xl text-sm text-[#172033] focus:outline-none transition ${
+                      errors.experienceYears ? 'border-red-500' : 'border-[#e2e8f0] focus:border-[#2563eb]'
+                    }`}
                   />
+                  {errors.experienceYears && <p className="text-[11px] text-red-600 mt-1">{errors.experienceYears}</p>}
                 </div>
 
                 <div>
@@ -340,7 +349,8 @@ const ProviderRegister = () => {
                     <input
                       type="number"
                       min="50"
-                      step="25"
+                      max="50000"
+                      step="0.01"
                       required
                       value={hourlyRate}
                       onChange={(e) => setHourlyRate(e.target.value)}

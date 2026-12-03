@@ -1,3 +1,4 @@
+import math
 import re
 import jwt
 from datetime import datetime, timedelta, timezone
@@ -9,6 +10,12 @@ from models.schema_models import db, User, ProviderProfile, TrustMetric
 auth_bp = Blueprint('auth_bp', __name__)
 
 EMAIL_REGEX = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+
+
+def _is_valid_phone(phone_str):
+    """Validate that a phone string contains 10 to 15 digits after stripping separators."""
+    clean_phone = re.sub(r'[\s\-\+\(\)]', '', phone_str or '')
+    return clean_phone.isdigit() and 10 <= len(clean_phone) <= 15
 
 def generate_jwt(user_id, role):
     payload = {
@@ -74,10 +81,8 @@ def register():
         return jsonify({'success': False, 'message': 'Password must be at least 6 characters long.'}), 400
 
     # 4. Optional Phone format validation
-    if phone:
-        clean_phone = re.sub(r'[\s\-\+]', '', phone)
-        if len(clean_phone) < 10:
-            return jsonify({'success': False, 'message': 'Please provide a valid 10-digit mobile number.'}), 400
+    if phone and not _is_valid_phone(phone):
+        return jsonify({'success': False, 'message': 'Please provide a valid 10-digit mobile number.'}), 400
 
     # 5. Check for existing email in database
     if User.query.filter_by(email=email).first():
@@ -110,16 +115,30 @@ def register():
             }
             category = category_mapping.get(raw_category.lower(), raw_category)
 
-            exp_years = int(data.get('experience_years', 0))
-            hourly_rate = float(data.get('hourly_rate', 0.00))
+            try:
+                exp_years = int(data.get('experience_years', 0))
+            except (TypeError, ValueError):
+                db.session.rollback()
+                return jsonify({'success': False, 'message': 'Experience years must be a whole number.'}), 400
+
+            if exp_years < 0 or exp_years > 60:
+                db.session.rollback()
+                return jsonify({'success': False, 'message': 'Experience years must be between 0 and 60.'}), 400
+
+            try:
+                hourly_rate = float(data.get('hourly_rate', 0.00))
+            except (TypeError, ValueError):
+                db.session.rollback()
+                return jsonify({'success': False, 'message': 'Invalid hourly rate format.'}), 400
+
             bio = data.get('bio', '').strip()
             address = data.get('service_address', '').strip()
             lat = data.get('latitude', None)
             lon = data.get('longitude', None)
 
-            if hourly_rate < 50:
+            if math.isnan(hourly_rate) or math.isinf(hourly_rate) or hourly_rate < 50 or hourly_rate > 50000:
                 db.session.rollback()
-                return jsonify({'success': False, 'message': 'Provider hourly rate must be at least ₹50.'}), 400
+                return jsonify({'success': False, 'message': 'Provider hourly rate must be between ₹50 and ₹50,000.'}), 400
 
             if not address:
                 db.session.rollback()
@@ -248,8 +267,7 @@ def update_profile(current_user):
     if phone is not None:
         phone = phone.strip()
         if phone:
-            clean_phone = re.sub(r'[\s\-\+]', '', phone)
-            if len(clean_phone) < 10:
+            if not _is_valid_phone(phone):
                 return jsonify({'success': False, 'message': 'Please provide a valid 10-digit mobile number.'}), 400
             current_user.phone = phone
         else:

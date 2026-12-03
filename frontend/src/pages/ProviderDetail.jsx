@@ -589,7 +589,7 @@ const ProviderDetail = () => {
                       </span>
                     </div>
                     <div className="p-2.5 rounded-xl bg-slate-50 border border-[#e2e8f0]">
-                      <span className="text-[10px] text-[#475569] font-semibold uppercase block">Confirmed No-Shows</span>
+                      <span className="text-[10px] text-[#475569] font-semibold uppercase block">Missed Appointments</span>
                       <span className="text-sm font-bold text-[#172033] block mt-0.5">
                         {provider.reliability.breakdown.confirmed_no_shows}
                       </span>

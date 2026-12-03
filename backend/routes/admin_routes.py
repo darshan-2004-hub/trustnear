@@ -1,3 +1,4 @@
+import math
 import re
 from datetime import datetime, timedelta
 from functools import wraps
@@ -8,7 +9,7 @@ from models.schema_models import (
     db, User, ProviderProfile, Booking, Review, TrustMetric,
     ProviderNoShow, ProviderPortfolio, AdminAuditLog, log_admin_action, Payment, ArrivalVerification, BookingCompletionRecord
 )
-from routes.auth_routes import token_required
+from routes.auth_routes import token_required, _is_valid_phone
 from routes.provider_routes import calculate_provider_reliability
 from ml.recalculator import recalculate_provider_trust
 
@@ -314,9 +315,8 @@ def update_provider_profile(current_user, provider_id):
     if 'phone' in data:
         raw_phone = data['phone']
         if raw_phone:
-            clean_phone = re.sub(r'[\s\-\+]', '', raw_phone)
-            if len(clean_phone) < 10:
-                return jsonify({'success': False, 'message': 'Phone number must be at least 10 digits.'}), 400
+            if not _is_valid_phone(raw_phone):
+                return jsonify({'success': False, 'message': 'Phone number must contain 10 to 15 digits.'}), 400
             user.phone = raw_phone.strip()
             changes['phone'] = user.phone
         else:
@@ -332,8 +332,8 @@ def update_provider_profile(current_user, provider_id):
     if 'experience_years' in data:
         try:
             exp = int(data['experience_years'])
-            if exp < 0:
-                return jsonify({'success': False, 'message': 'Experience years must be >= 0.'}), 400
+            if exp < 0 or exp > 60:
+                return jsonify({'success': False, 'message': 'Experience years must be between 0 and 60.'}), 400
             profile.experience_years = exp
             changes['experience_years'] = exp
         except (ValueError, TypeError):
@@ -342,8 +342,8 @@ def update_provider_profile(current_user, provider_id):
     if 'hourly_rate' in data:
         try:
             rate = float(data['hourly_rate'])
-            if rate < 0:
-                return jsonify({'success': False, 'message': 'Hourly rate must be >= 0.'}), 400
+            if math.isnan(rate) or math.isinf(rate) or rate < 50 or rate > 50000:
+                return jsonify({'success': False, 'message': 'Hourly rate must be between ₹50 and ₹50,000.'}), 400
             profile.hourly_rate = rate
             changes['hourly_rate'] = rate
         except (ValueError, TypeError):
@@ -1157,7 +1157,7 @@ def confirm_no_show(current_user, report_id):
     """
     report = ProviderNoShow.query.get(report_id)
     if not report:
-        return jsonify({'success': False, 'message': 'No-show report not found.'}), 404
+        return jsonify({'success': False, 'message': 'Missed appointment report not found.'}), 404
 
     if report.status != 'reported':
         return jsonify({
@@ -1182,7 +1182,7 @@ def confirm_no_show(current_user, report_id):
 
         return jsonify({
             'success': True,
-            'message': 'No-show report confirmed. Provider reliability metric updated.',
+            'message': 'Missed appointment confirmed. Provider reliability metric updated.',
             'report': report.to_dict()
         }), 200
     except Exception as e:
@@ -1202,7 +1202,7 @@ def dismiss_no_show(current_user, report_id):
     """
     report = ProviderNoShow.query.get(report_id)
     if not report:
-        return jsonify({'success': False, 'message': 'No-show report not found.'}), 404
+        return jsonify({'success': False, 'message': 'Missed appointment report not found.'}), 404
 
     if report.status != 'reported':
         return jsonify({
@@ -1216,7 +1216,7 @@ def dismiss_no_show(current_user, report_id):
     if not reason:
         return jsonify({
             'success': False,
-            'message': 'A justification reason is required to dismiss a no-show report.'
+            'message': 'A justification reason is required to dismiss this report.'
         }), 400
 
     try:
@@ -1237,7 +1237,7 @@ def dismiss_no_show(current_user, report_id):
 
         return jsonify({
             'success': True,
-            'message': 'No-show report dismissed. No penalty applied to provider.',
+            'message': 'Missed appointment report dismissed. No penalty applied to provider.',
             'report': report.to_dict()
         }), 200
     except Exception as e:
@@ -1416,9 +1416,8 @@ def update_customer_profile(current_user, customer_id):
     if 'phone' in data:
         raw_phone = data['phone']
         if raw_phone:
-            clean_phone = re.sub(r'[\s\-\+]', '', raw_phone)
-            if len(clean_phone) < 10:
-                return jsonify({'success': False, 'message': 'Phone number must be at least 10 digits.'}), 400
+            if not _is_valid_phone(raw_phone):
+                return jsonify({'success': False, 'message': 'Phone number must contain 10 to 15 digits.'}), 400
             customer.phone = raw_phone.strip()
             changes['phone'] = customer.phone
         else:

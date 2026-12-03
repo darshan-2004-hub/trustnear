@@ -134,9 +134,9 @@ const AdminCustomers = () => {
       errs.full_name = 'Full name must be at least 2 characters.';
     }
     if (editFormData.phone.trim()) {
-      const clean = editFormData.phone.replace(/[\s\-\+]/g, '');
-      if (clean.length < 10) {
-        errs.phone = 'Mobile number must be at least 10 digits.';
+      const clean = editFormData.phone.replace(/[\s\-\+\(\)]/g, '');
+      if (!/^\d{10,15}$/.test(clean)) {
+        errs.phone = 'Mobile number must contain 10 to 15 digits.';
       }
     }
     if (Object.keys(errs).length > 0) {

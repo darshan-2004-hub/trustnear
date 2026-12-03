@@ -46,9 +46,9 @@ const CustomerRegister = () => {
     }
 
     if (phone.trim()) {
-      const cleanPhone = phone.replace(/[\s\-\+]/g, '');
-      if (cleanPhone.length < 10) {
-        errs.phone = 'Mobile number must be at least 10 digits.';
+      const cleanPhone = phone.replace(/[\s\-\+\(\)]/g, '');
+      if (!/^\d{10,15}$/.test(cleanPhone)) {
+        errs.phone = 'Mobile number must contain 10 to 15 digits.';
       }
     }
 

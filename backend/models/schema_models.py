@@ -425,6 +425,7 @@ class PriceRevision(db.Model):
     additional_amount = db.Column(db.Numeric(10, 2), nullable=False)
     proposed_total = db.Column(db.Numeric(10, 2), nullable=False)
     reason = db.Column(db.String(255), nullable=False)
+    proof_image_url = db.Column(db.String(255), nullable=True)
     status = db.Column(
         db.Enum('pending', 'approved', 'rejected'),
         nullable=False,
@@ -446,6 +447,7 @@ class PriceRevision(db.Model):
             "additional_amount": float(self.additional_amount) if self.additional_amount is not None else 0.0,
             "proposed_total": float(self.proposed_total) if self.proposed_total is not None else 0.0,
             "reason": self.reason,
+            "proof_image_url": self.proof_image_url,
             "status": self.status,
             "responded_at": self.responded_at.isoformat() if self.responded_at else None,
             "created_at": self.created_at.isoformat() if self.created_at else None,

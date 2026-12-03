@@ -18,10 +18,16 @@ import {
   TrendingUp,
   Clock,
   IndianRupee,
-  ShieldCheck
+  ShieldCheck,
+  Calendar
 } from 'lucide-react';
 
 const CATEGORIES = ['All', 'Plumbing', 'Electrical', 'Carpentry', 'Cleaning', 'Appliance Repair', 'Painting'];
+
+const formatLocalDate = (d) => {
+  const offsetMs = d.getTimezoneOffset() * 60000;
+  return new Date(d.getTime() - offsetMs).toISOString().split('T')[0];
+};
 
 const SearchProviders = () => {
   const location = useLocation();
@@ -33,8 +39,12 @@ const SearchProviders = () => {
   const initialCategory = rawCategory.toLowerCase() === 'home cleaning' ? 'Cleaning' : rawCategory;
   const initialQuery = queryParams.get('q') || '';
 
+  const todayDate = formatLocalDate(new Date());
+  const maxDateString = formatLocalDate(new Date(Date.now() + 180 * 24 * 60 * 60 * 1000));
+
   const [category, setCategory] = useState(initialCategory);
   const [searchQuery, setSearchQuery] = useState(initialQuery);
+  const [selectedDate, setSelectedDate] = useState(todayDate);
   const [priority, setPriority] = useState('trust'); // 'trust', 'speed', 'price'
   const [providers, setProviders] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -48,7 +58,10 @@ const SearchProviders = () => {
   const fetchProviders = async () => {
     setLoading(true);
     try {
-      const params = {};
+      const params = {
+        date: selectedDate || todayDate,
+        available_only: 'true',
+      };
       if (category !== 'All') params.category = category;
       if (priority) params.priority = priority;
 
@@ -65,7 +78,7 @@ const SearchProviders = () => {
 
   useEffect(() => {
     fetchProviders();
-  }, [category, priority]);
+  }, [category, priority, selectedDate]);
 
   // Client-side text filter
   const filteredProviders = providers.filter((p) => {
@@ -130,6 +143,21 @@ const SearchProviders = () => {
             />
           </div>
 
+          {/* Date Selector (Filters out providers with no open slots or finished working hours) */}
+          <div className="flex items-center space-x-2 bg-white/90 border border-emerald-200 rounded-xl px-3 py-2 text-xs">
+            <Calendar className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span className="text-[11px] font-bold text-[#475569] whitespace-nowrap">Date:</span>
+            <input
+              type="date"
+              min={todayDate}
+              max={maxDateString}
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value || todayDate)}
+              className="bg-transparent text-xs font-semibold text-[#172033] outline-none cursor-pointer"
+              title="Only providers with open slots on this date are displayed"
+            />
+          </div>
+
           {/* Priority Tabs */}
           <div className="flex items-center space-x-1.5 bg-emerald-50/70 p-1 rounded-xl border border-emerald-200 text-xs">
             <span className="text-[10px] font-extrabold uppercase text-emerald-800 px-2">Rank By:</span>
@@ -185,8 +213,8 @@ const SearchProviders = () => {
             ) : filteredProviders.length === 0 ? (
               <div className="glass-card rounded-2xl p-12 text-center text-xs text-[#475569]">
                 <Search className="w-10 h-10 text-emerald-600 mx-auto mb-3 opacity-60" />
-                <p className="text-base font-bold text-[#172033] mb-1">No providers found</p>
-                <p>Try searching for a different category or clearing search filters.</p>
+                <p className="text-base font-bold text-[#172033] mb-1">No available providers found</p>
+                <p>No providers have open slots left for {selectedDate}. Try choosing another date, category, or search term.</p>
               </div>
             ) : (
               filteredProviders.map((provider) => (
@@ -220,6 +248,7 @@ const SearchProviders = () => {
       {bookingProvider && (
         <BookingModal
           provider={bookingProvider}
+          initialDate={selectedDate}
           onClose={() => setBookingProvider(null)}
           onSuccess={() => {
             setBookingProvider(null);

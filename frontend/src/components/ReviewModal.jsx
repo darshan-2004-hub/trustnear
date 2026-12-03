@@ -30,7 +30,7 @@ const ReviewModal = ({ booking, onClose, onReviewSubmitted }) => {
 
       if (res.data.success) {
         setResult(res.data);
-        if (onReviewSubmitted) onReviewSubmitted();
+        if (onReviewSubmitted) onReviewSubmitted(res.data);
       } else {
         setError(res.data.message || 'Failed to submit review.');
       }
@@ -43,11 +43,11 @@ const ReviewModal = ({ booking, onClose, onReviewSubmitted }) => {
 
   return (
     <div 
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-3 sm:p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div 
-        className="bg-white rounded-2xl border border-[#e2e8f0] max-w-lg w-full p-6 relative shadow-xl animate-in fade-in zoom-in-95"
+        className="bg-white rounded-2xl border border-[#e2e8f0] max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 relative shadow-xl animate-in fade-in zoom-in-95 my-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <button 
@@ -75,21 +75,54 @@ const ReviewModal = ({ booking, onClose, onReviewSubmitted }) => {
           </div>
         )}
 
-        {result ? (
-          <div className="p-5 rounded-xl bg-slate-50 border border-[#e2e8f0] text-center space-y-3">
-            <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
-            <h4 className="font-bold text-[#172033] text-sm">Review Submitted Successfully!</h4>
-            <div className="p-3 rounded-lg bg-white border border-[#e2e8f0] text-xs space-y-1">
-              <p className="text-[#475569]">NLP Sentiment Score: <strong className="text-emerald-600">{result.review?.sentiment_score ?? result.sentiment_score ?? 'Verified'}</strong></p>
-              {result.is_suspicious && (
-                <p className="text-amber-700 font-bold">Flagged for admin moderation: {result.flag_reason}</p>
+        {result ? (() => {
+          const isSuspicious = result.review?.is_suspicious ?? result.is_suspicious;
+          const flagReasons = result.review?.flag_reasons ?? result.flag_reasons ?? [];
+          const flagReason = result.review?.flag_reason ?? result.flag_reason;
+          const sentimentScore = result.review?.sentiment_score ?? result.sentiment_score ?? 'Verified';
+          return (
+            <div className="p-5 rounded-xl bg-slate-50 border border-[#e2e8f0] text-center space-y-3">
+              {isSuspicious ? (
+                <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto" />
+              ) : (
+                <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
               )}
+              <h4 className={`font-bold text-sm ${isSuspicious ? 'text-amber-800' : 'text-[#172033]'}`}>
+                {isSuspicious ? 'Review Flagged for Admin Moderation' : 'Review Submitted Successfully!'}
+              </h4>
+              <div className="p-3 rounded-lg bg-white border border-[#e2e8f0] text-xs space-y-2">
+                <p className="text-[#475569]">
+                  NLP Sentiment Score:{' '}
+                  <strong className={isSuspicious ? 'text-amber-600' : 'text-emerald-600'}>
+                    {sentimentScore}
+                  </strong>
+                </p>
+                {isSuspicious && (
+                  <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-left space-y-1">
+                    <p className="font-bold">
+                      Flagged by NLP Moderation Screening:
+                    </p>
+                    {Array.isArray(flagReasons) && flagReasons.length > 0 ? (
+                      <ul className="list-disc pl-4 space-y-0.5 font-medium">
+                        {flagReasons.map((reason, idx) => (
+                          <li key={idx}>{reason}</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p className="font-medium">{flagReason || 'Pending administrative review.'}</p>
+                    )}
+                    <p className="text-[11px] text-amber-700 pt-0.5">
+                      Your review has been saved and queued for admin moderation before public display.
+                    </p>
+                  </div>
+                )}
+              </div>
+              <button onClick={onClose} className="w-full py-2.5 btn-primary text-xs uppercase font-bold tracking-wider mt-2 cursor-pointer">
+                Done
+              </button>
             </div>
-            <button onClick={onClose} className="w-full py-2.5 btn-primary text-xs uppercase font-bold tracking-wider mt-2">
-              Done
-            </button>
-          </div>
-        ) : (
+          );
+        })() : (
           <form onSubmit={handleSubmit} className="space-y-4 text-xs">
             {/* Interactive Stars */}
             <div>

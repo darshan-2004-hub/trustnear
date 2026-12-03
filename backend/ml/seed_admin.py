@@ -11,6 +11,7 @@ app, _ = create_app()
 
 def seed_admin():
     with app.app_context():
+        db.create_all()
         admin_email = "admin@trustnear.com"
         existing = User.query.filter_by(email=admin_email).first()
 

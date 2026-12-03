@@ -36,6 +36,8 @@ def ai_chat():
 
     if not user_message:
         return jsonify({'success': False, 'message': 'Please provide a message.'}), 400
+    if len(user_message) > 500:
+        return jsonify({'success': False, 'message': 'Query message must be 500 characters or fewer.'}), 400
 
     # 1. Process query with Gemini LLM / Heuristic Engine
     analysis = ai_assistant.process_user_query(user_message)
@@ -85,6 +87,10 @@ def ai_chat():
     try:
         user_lat = float(user_lat) if user_lat is not None else None
         user_lon = float(user_lon) if user_lon is not None else None
+        if user_lat is not None and (math.isnan(user_lat) or not (-90.0 <= user_lat <= 90.0)):
+            user_lat = None
+        if user_lon is not None and (math.isnan(user_lon) or not (-180.0 <= user_lon <= 180.0)):
+            user_lon = None
     except (ValueError, TypeError):
         user_lat, user_lon = None, None
 

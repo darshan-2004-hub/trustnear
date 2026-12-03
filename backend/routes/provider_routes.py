@@ -84,7 +84,7 @@ def calculate_provider_reliability(provider_user_id):
             status_label = "Moderate Reliability"
         else:
             status_label = "Needs Improvement"
-        explanation = f"Calculated strictly from {completed} completed booking(s), {provider_cancellations} provider cancellation(s), and {confirmed_no_shows} confirmed no-show(s). Customer-initiated cancellations do not affect this score."
+        explanation = f"Calculated strictly from {completed} completed booking(s), {provider_cancellations} provider cancellation(s), and {confirmed_no_shows} confirmed missed appointment(s). Customer-initiated cancellations do not affect this score."
 
     return {
         'provider_id': provider_user_id,
@@ -115,12 +115,142 @@ def haversine_distance(lat1, lon1, lat2, lon2):
     c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
     return round(R * c, 2)
 
+def _compute_provider_slots_for_date(user_id, target_date):
+    """
+    Computes appointment slots and availability summary for a provider on target_date.
+    Respects working_days, daily hours, unavailable_dates, is_accepting_bookings,
+    current IST time (past slots / finished working hours), and active booking conflicts.
+    """
+    date_str = target_date.strftime('%Y-%m-%d')
+    now_ist = datetime.now(IST)
+    today_ist = now_ist.date()
+
+    avail = ProviderAvailability.query.filter_by(provider_id=user_id).first()
+    working_days = avail.working_days if avail else DEFAULT_AVAILABILITY['working_days']
+    start_time = avail.daily_start_time if avail else time(9, 0)
+    end_time = avail.daily_end_time if avail else time(18, 0)
+    duration_mins = avail.slot_duration_minutes if avail else 60
+    unavailable_dates = avail.unavailable_dates or [] if avail else []
+    is_accepting = avail.is_accepting_bookings if avail else True
+
+    base = {
+        'date': date_str,
+        'slots': [],
+        'available_count': 0,
+        'next_available_slot': None,
+        'slot_duration_minutes': duration_mins,
+        'is_working_day': True,
+        'is_accepting_bookings': True,
+        'is_unavailable_date': False,
+    }
+
+    if target_date < today_ist:
+        return {**base, 'is_working_day': False, 'message': 'Date is in the past.'}
+
+    if target_date > today_ist + timedelta(days=180):
+        return {
+            **base,
+            'is_working_day': False,
+            'message': 'Appointments can only be scheduled up to 180 days in advance.'
+        }
+
+    if not is_accepting:
+        return {
+            **base,
+            'is_accepting_bookings': False,
+            'message': 'Provider is currently not accepting new bookings.'
+        }
+
+    day_name = target_date.strftime('%A')
+    if day_name not in working_days:
+        return {
+            **base,
+            'is_working_day': False,
+            'message': f'{day_name} is not a working day for this provider.'
+        }
+
+    if date_str in unavailable_dates:
+        return {
+            **base,
+            'is_unavailable_date': True,
+            'message': 'Provider has marked this specific date as unavailable.'
+        }
+
+    active_bookings = Booking.query.filter(
+        Booking.provider_id == user_id,
+        Booking.booking_date == target_date,
+        Booking.status.in_(['pending', 'accepted', 'in_progress'])
+    ).all()
+
+    slots = []
+    available_count = 0
+    next_available_slot = None
+    slot_dt = datetime.combine(target_date, start_time)
+    end_dt = datetime.combine(target_date, end_time)
+    step = timedelta(minutes=duration_mins)
+
+    while slot_dt + step <= end_dt:
+        slot_start_time = slot_dt.time()
+        slot_end_time = (slot_dt + step).time()
+
+        is_available = True
+        unavailable_reason = None
+
+        if target_date == today_ist and slot_start_time <= now_ist.time():
+            is_available = False
+            unavailable_reason = 'past'
+        else:
+            for b in active_bookings:
+                b_start = b.booking_time
+                b_end = (
+                    b.end_time
+                    if b.end_time
+                    else (datetime.combine(target_date, b.booking_time) + step).time()
+                )
+                if (slot_start_time < b_end) and (slot_end_time > b_start):
+                    is_available = False
+                    unavailable_reason = 'booked'
+                    break
+
+        start_str = slot_start_time.strftime('%H:%M')
+        if is_available:
+            available_count += 1
+            if next_available_slot is None:
+                next_available_slot = start_str
+
+        slots.append({
+            'start_time': start_str,
+            'end_time': slot_end_time.strftime('%H:%M'),
+            'available': is_available,
+            'reason': unavailable_reason
+        })
+
+        slot_dt += step
+
+    return {
+        **base,
+        'day_of_week': day_name,
+        'slots': slots,
+        'available_count': available_count,
+        'next_available_slot': next_available_slot,
+    }
+
+
 @provider_bp.route('', methods=['GET'])
 def get_providers():
     category = request.args.get('category', '').strip()
     priority = request.args.get('priority', 'trust').strip().lower()  # 'trust', 'price', 'speed'
     user_lat = request.args.get('lat', type=float)
     user_lon = request.args.get('lon', type=float)
+    date_str = request.args.get('date', '').strip()
+    available_only = request.args.get('available_only', '').strip().lower() in ('1', 'true', 'yes')
+
+    target_date = datetime.now(IST).date()
+    if date_str:
+        try:
+            target_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+        except ValueError:
+            return jsonify({'success': False, 'message': 'Invalid date format. Use YYYY-MM-DD.'}), 400
 
     query = db.session.query(ProviderProfile, User, TrustMetric)\
         .join(User, ProviderProfile.user_id == User.id)\
@@ -161,6 +291,12 @@ def get_providers():
     providers_list = []
 
     for profile, user, trust in results:
+        slot_summary = None
+        if available_only or date_str:
+            slot_summary = _compute_provider_slots_for_date(user.id, target_date)
+            if available_only and slot_summary['available_count'] <= 0:
+                continue
+
         prov_lat = float(profile.latitude) if profile.latitude else None
         prov_lon = float(profile.longitude) if profile.longitude else None
 
@@ -190,7 +326,9 @@ def get_providers():
             'avg_response_minutes': trust.avg_response_minutes if trust else 25,
             'shap_factors': trust.shap_factors if trust else None,
             'rating': r_stats['rating'],
-            'reviews_count': r_stats['reviews_count']
+            'reviews_count': r_stats['reviews_count'],
+            'open_slots_count': slot_summary['available_count'] if slot_summary else None,
+            'next_available_slot': slot_summary['next_available_slot'] if slot_summary else None,
         })
 
     # Apply Personalized Re-ranking (Trust vs. Price vs. Speed)
@@ -214,7 +352,11 @@ def estimate_price():
     try:
         duration_hours = float(data.get('duration_hours', 1.5))
     except (ValueError, TypeError):
-        duration_hours = 1.5
+        return jsonify({'success': False, 'message': 'Invalid duration_hours value.'}), 400
+
+    if math.isnan(duration_hours) or math.isinf(duration_hours) or duration_hours < 0.5 or duration_hours > 24:
+        return jsonify({'success': False, 'message': 'Estimated duration must be between 0.5 and 24 hours.'}), 400
+
     is_emergency = bool(data.get('is_emergency', False))
 
     estimation = price_estimator.estimate_price_range(
@@ -570,6 +712,21 @@ def get_provider_portfolio(provider_id):
     }), 200
 
 
+def _validate_portfolio_completion_date(date_str):
+    """Parse and validate a portfolio completion date (1990-01-01 through today IST)."""
+    try:
+        comp_date = datetime.strptime(date_str.strip(), '%Y-%m-%d').date()
+    except (ValueError, AttributeError):
+        return None, 'Invalid completion date format. Use YYYY-MM-DD.'
+
+    today_ist = datetime.now(IST).date()
+    if comp_date > today_ist:
+        return None, 'Completion date cannot be in the future.'
+    if comp_date.year < 1990:
+        return None, 'Completion date must be on or after 1990-01-01.'
+    return comp_date, None
+
+
 @provider_bp.route('/portfolio', methods=['POST'])
 @token_required
 def create_portfolio_item(current_user):
@@ -605,10 +762,9 @@ def create_portfolio_item(current_user):
     if not authorized:
         return jsonify({'success': False, 'message': 'You must confirm authorization to showcase this client work.'}), 400
 
-    try:
-        comp_date = datetime.strptime(completion_date_str, '%Y-%m-%d').date()
-    except ValueError:
-        return jsonify({'success': False, 'message': 'Invalid completion date format. Use YYYY-MM-DD.'}), 400
+    comp_date, date_err = _validate_portfolio_completion_date(completion_date_str)
+    if date_err:
+        return jsonify({'success': False, 'message': date_err}), 400
 
     try:
         new_entry = ProviderPortfolio(
@@ -674,11 +830,14 @@ def update_portfolio_item(current_user, item_id):
             return jsonify({'success': False, 'message': 'Description cannot be empty.'}), 400
         item.description = desc
 
-    if 'completion_date' in data and data['completion_date']:
-        try:
-            item.completion_date = datetime.strptime(data['completion_date'].strip(), '%Y-%m-%d').date()
-        except ValueError:
-            return jsonify({'success': False, 'message': 'Invalid completion date format. Use YYYY-MM-DD.'}), 400
+    if 'completion_date' in data:
+        raw_comp_date = (data['completion_date'] or '').strip()
+        if not raw_comp_date:
+            return jsonify({'success': False, 'message': 'Completion date cannot be empty.'}), 400
+        comp_date, date_err = _validate_portfolio_completion_date(raw_comp_date)
+        if date_err:
+            return jsonify({'success': False, 'message': date_err}), 400
+        item.completion_date = comp_date
 
     if 'before_image_url' in data:
         item.before_image_url = data['before_image_url'].strip() or None
@@ -779,6 +938,8 @@ def update_provider_availability(current_user):
     if working_days is not None:
         if not isinstance(working_days, list) or not all(d in VALID_DAYS for d in working_days):
             return jsonify({'success': False, 'message': 'Invalid working days specified.'}), 400
+        if bool(is_accepting_bookings) and len(working_days) == 0:
+            return jsonify({'success': False, 'message': 'Select at least one working day while accepting bookings.'}), 400
 
     try:
         start_t = datetime.strptime(daily_start_time_str, '%H:%M').time() if daily_start_time_str else time(9, 0)
@@ -797,15 +958,26 @@ def update_provider_availability(current_user):
     if slot_duration not in [30, 45, 60, 90, 120]:
         return jsonify({'success': False, 'message': 'Slot duration must be 30, 45, 60, 90, or 120 minutes.'}), 400
 
-    # Clean unavailable dates
+    window_minutes = (end_t.hour * 60 + end_t.minute) - (start_t.hour * 60 + start_t.minute)
+    if window_minutes < slot_duration:
+        return jsonify({
+            'success': False,
+            'message': f'Operating hours window ({window_minutes} mins) must be at least as long as the slot duration ({slot_duration} mins).'
+        }), 400
+
+    # Validate & deduplicate unavailable dates (ignore historical past dates)
+    today_ist = datetime.now(IST).date()
     cleaned_unavailable = []
     if isinstance(unavailable_dates, list):
         for ud in unavailable_dates:
+            ud_str = str(ud).strip()
             try:
-                datetime.strptime(str(ud).strip(), '%Y-%m-%d')
-                cleaned_unavailable.append(str(ud).strip())
+                ud_date = datetime.strptime(ud_str, '%Y-%m-%d').date()
             except ValueError:
-                pass
+                return jsonify({'success': False, 'message': f'Invalid unavailable date format: {ud_str}. Use YYYY-MM-DD.'}), 400
+            if ud_date >= today_ist and ud_str not in cleaned_unavailable:
+                cleaned_unavailable.append(ud_str)
+        cleaned_unavailable.sort()
 
     try:
         avail = ProviderAvailability.query.filter_by(provider_id=current_user.id).first()
@@ -853,119 +1025,10 @@ def get_provider_available_slots(provider_id):
     except ValueError:
         return jsonify({'success': False, 'message': 'Invalid date format. Use YYYY-MM-DD.'}), 400
 
-    now_ist = datetime.now(IST)
-    today_ist = now_ist.date()
-
-    avail = ProviderAvailability.query.filter_by(provider_id=user_id).first()
-    working_days = avail.working_days if avail else DEFAULT_AVAILABILITY['working_days']
-    start_time = avail.daily_start_time if avail else time(9, 0)
-    end_time = avail.daily_end_time if avail else time(18, 0)
-    duration_mins = avail.slot_duration_minutes if avail else 60
-    unavailable_dates = avail.unavailable_dates or [] if avail else []
-    is_accepting = avail.is_accepting_bookings if avail else True
-
-    # 1. Past Date check
-    if target_date < today_ist:
-        return jsonify({
-            'success': True,
-            'date': date_str,
-            'slots': [],
-            'slot_duration_minutes': duration_mins,
-            'is_working_day': False,
-            'message': 'Date is in the past.'
-        }), 200
-
-    # 2. Provider accepting bookings check
-    if not is_accepting:
-        return jsonify({
-            'success': True,
-            'date': date_str,
-            'slots': [],
-            'slot_duration_minutes': duration_mins,
-            'is_accepting_bookings': False,
-            'message': 'Provider is currently not accepting new bookings.'
-        }), 200
-
-    # 3. Working day check
-    day_name = target_date.strftime('%A')
-    if day_name not in working_days:
-        return jsonify({
-            'success': True,
-            'date': date_str,
-            'slots': [],
-            'slot_duration_minutes': duration_mins,
-            'is_working_day': False,
-            'message': f'{day_name} is not a working day for this provider.'
-        }), 200
-
-    # 4. Unavailable specific date check
-    if date_str in unavailable_dates:
-        return jsonify({
-            'success': True,
-            'date': date_str,
-            'slots': [],
-            'slot_duration_minutes': duration_mins,
-            'is_unavailable_date': True,
-            'message': 'Provider has marked this specific date as unavailable.'
-        }), 200
-
-    # 5. Fetch existing active bookings for this provider on this date
-    active_bookings = Booking.query.filter(
-        Booking.provider_id == user_id,
-        Booking.booking_date == target_date,
-        Booking.status.in_(['pending', 'accepted', 'in_progress'])
-    ).all()
-
-    # Generate time slots
-    slots = []
-    slot_dt = datetime.combine(target_date, start_time)
-    end_dt = datetime.combine(target_date, end_time)
-    step = timedelta(minutes=duration_mins)
-
-    while slot_dt + step <= end_dt:
-        slot_start_time = slot_dt.time()
-        slot_end_time = (slot_dt + step).time()
-
-        is_available = True
-        unavailable_reason = None
-
-        # Check past slot for today
-        if target_date == today_ist and slot_start_time <= now_ist.time():
-            is_available = False
-            unavailable_reason = 'past'
-        else:
-            # Check overlap with any active booking
-            for b in active_bookings:
-                b_start = b.booking_time
-                if b.end_time:
-                    b_end = b.end_time
-                else:
-                    # Backward compatibility for bookings without end_time
-                    b_end = (datetime.combine(target_date, b.booking_time) + step).time()
-
-                # Overlap condition: startA < endB and endA > startB
-                if (slot_start_time < b_end) and (slot_end_time > b_start):
-                    is_available = False
-                    unavailable_reason = 'booked'
-                    break
-
-        slots.append({
-            'start_time': slot_start_time.strftime('%H:%M'),
-            'end_time': slot_end_time.strftime('%H:%M'),
-            'available': is_available,
-            'reason': unavailable_reason
-        })
-
-        slot_dt += step
-
+    slot_data = _compute_provider_slots_for_date(user_id, target_date)
     return jsonify({
         'success': True,
-        'date': date_str,
-        'day_of_week': day_name,
-        'slot_duration_minutes': duration_mins,
-        'is_working_day': True,
-        'is_accepting_bookings': True,
-        'slots': slots
+        **slot_data
     }), 200
 
 

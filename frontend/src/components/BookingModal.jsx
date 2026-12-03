@@ -4,15 +4,24 @@ import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
 import { Calendar, Clock, MapPin, IndianRupee, X, CheckCircle, AlertCircle, Wrench, Sparkles, Lock, AlertTriangle } from 'lucide-react';
 
-const BookingModal = ({ provider, onClose, onSuccess }) => {
+const BookingModal = ({ provider, initialDate, onClose, onSuccess }) => {
   const { user } = useAuth();
   const navigate = useNavigate();
 
   const [serviceTitle, setServiceTitle] = useState('');
   
-  // Format today / tomorrow in local ISO
-  const todayDate = new Date().toISOString().split('T')[0];
-  const [bookingDate, setBookingDate] = useState(todayDate);
+  // Format today and max (+180 days) in local ISO
+  const formatLocalDate = (d) => {
+    const offsetMs = d.getTimezoneOffset() * 60000;
+    return new Date(d.getTime() - offsetMs).toISOString().split('T')[0];
+  };
+  const todayDate = formatLocalDate(new Date());
+  const maxDateString = formatLocalDate(new Date(Date.now() + 180 * 24 * 60 * 60 * 1000));
+  const defaultDate =
+    initialDate && initialDate >= todayDate && initialDate <= maxDateString
+      ? initialDate
+      : todayDate;
+  const [bookingDate, setBookingDate] = useState(defaultDate);
   const [selectedSlot, setSelectedSlot] = useState(null);
   
   const [slotsData, setSlotsData] = useState({ slots: [], is_working_day: true, is_accepting_bookings: true, message: '' });
@@ -23,6 +32,7 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
   const [agreedPrice, setAgreedPrice] = useState(
     provider?.hourly_rate ? Number(provider.hourly_rate) : ''
   );
+  const [hasEditedPrice, setHasEditedPrice] = useState(false);
   const [fairRange, setFairRange] = useState(null);
 
   const [loading, setLoading] = useState(false);
@@ -75,9 +85,19 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
           is_emergency: false,
         });
         if (res.data?.success && res.data?.estimation) {
-          setFairRange(res.data.estimation);
-          if (!agreedPrice && res.data.estimation.predicted_fair_price) {
-            setAgreedPrice(res.data.estimation.predicted_fair_price);
+          const est = res.data.estimation;
+          setFairRange(est);
+          if (!hasEditedPrice) {
+            const currentVal = agreedPrice !== '' && agreedPrice !== null && agreedPrice !== undefined
+              ? Number(agreedPrice)
+              : NaN;
+            if (
+              Number.isNaN(currentVal) ||
+              currentVal < est.fair_range_min ||
+              currentVal > est.fair_range_max
+            ) {
+              setAgreedPrice(est.estimated_price ?? est.fair_range_min);
+            }
           }
         }
       } catch (err) {
@@ -162,6 +182,16 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
       return;
     }
 
+    if (bookingDate < minDateString) {
+      setError('Booking date cannot be in the past.');
+      return;
+    }
+
+    if (bookingDate > maxDateString) {
+      setError('Bookings can only be scheduled up to 180 days in advance.');
+      return;
+    }
+
     if (!selectedSlot) {
       setError('Please select an available appointment time slot.');
       return;
@@ -170,6 +200,28 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
     if (!customerAddress.trim()) {
       setError('Please enter your service location address.');
       return;
+    }
+
+    if (fairRange) {
+      if (agreedPrice === '' || agreedPrice === null || agreedPrice === undefined) {
+        setError(`Please enter an estimated initial fee between ₹${fairRange.fair_range_min} and ₹${fairRange.fair_range_max}.`);
+        return;
+      }
+      const priceVal = Number(agreedPrice);
+      if (
+        Number.isNaN(priceVal) ||
+        priceVal < fairRange.fair_range_min ||
+        priceVal > fairRange.fair_range_max
+      ) {
+        setError(`Estimated initial fee must be between ₹${fairRange.fair_range_min} and ₹${fairRange.fair_range_max} (Fair Market Benchmark).`);
+        return;
+      }
+    } else if (agreedPrice !== '' && agreedPrice !== null && agreedPrice !== undefined) {
+      const priceVal = Number(agreedPrice);
+      if (Number.isNaN(priceVal) || priceVal <= 0 || priceVal > 500000) {
+        setError('Agreed fee must be between ₹1 and ₹500,000.');
+        return;
+      }
     }
 
     setLoading(true);
@@ -211,9 +263,9 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
-      <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-[#e2e8f0] animate-in fade-in duration-150">
-        <div className="flex items-start justify-between pb-4 border-b border-[#e2e8f0]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/40 backdrop-blur-xs overflow-y-auto">
+      <div className="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden shadow-xl border border-[#e2e8f0] animate-in fade-in duration-150 my-auto">
+        <div className="flex items-start justify-between px-6 pt-5 pb-4 border-b border-[#e2e8f0] shrink-0">
           <div className="flex items-center space-x-2.5">
             <div className="p-2 bg-blue-50 text-blue-600 rounded-xl border border-blue-200">
               <Wrench className="h-5 w-5" />
@@ -228,6 +280,7 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
             className="text-[#475569] hover:text-[#172033] p-1.5 rounded-lg hover:bg-slate-100 cursor-pointer transition-colors"
           >
@@ -235,14 +288,14 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
           </button>
         </div>
 
-        {error && (
-          <div className="mt-4 bg-rose-50 border border-rose-200 text-rose-700 px-3 py-2 rounded-xl flex items-center space-x-2 text-xs">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="space-y-4 mt-4">
+        <form onSubmit={handleSubmit} className="flex flex-col flex-1 min-h-0">
+          <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+            {error && (
+              <div className="bg-rose-50 border border-rose-200 text-rose-700 px-3 py-2 rounded-xl flex items-center space-x-2 text-xs">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+            )}
           <div>
             <label className="block text-xs font-semibold text-[#475569] uppercase mb-1">
               Issue / Service Required <span className="text-rose-500">*</span>
@@ -274,6 +327,7 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
                 type="date"
                 required
                 min={minDateString}
+                max={maxDateString}
                 value={bookingDate}
                 onChange={(e) => setBookingDate(e.target.value)}
                 className="w-full pl-9 pr-3 py-2.5 bg-white border border-[#e2e8f0] rounded-xl text-sm text-[#172033] focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
@@ -386,36 +440,69 @@ const BookingModal = ({ provider, onClose, onSuccess }) => {
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-[#475569] uppercase mb-1">
-              Estimated Initial Fee (₹)
-            </label>
-            <div className="relative">
-              <IndianRupee className="h-4 w-4 text-[#475569] absolute left-3 top-3 pointer-events-none" />
-              <input
-                type="number"
-                min="0"
-                step="50"
-                value={agreedPrice}
-                onChange={(e) => setAgreedPrice(e.target.value)}
-                placeholder="Negotiable / TBD"
-                className="w-full pl-9 pr-3.5 py-2.5 bg-white border border-[#e2e8f0] rounded-xl text-sm text-[#172033] placeholder-slate-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition"
-              />
-            </div>
+          {(() => {
+            const numericPrice = agreedPrice !== '' && agreedPrice !== null && agreedPrice !== undefined
+              ? Number(agreedPrice)
+              : NaN;
+            const isPriceInvalid = Boolean(
+              fairRange && (
+                agreedPrice === '' ||
+                agreedPrice === null ||
+                agreedPrice === undefined ||
+                Number.isNaN(numericPrice) ||
+                numericPrice < fairRange.fair_range_min ||
+                numericPrice > fairRange.fair_range_max
+              )
+            );
+            return (
+              <div>
+                <label className="block text-xs font-semibold text-[#475569] uppercase mb-1">
+                  Estimated Initial Fee (₹) {fairRange && <span className="text-rose-500">*</span>}
+                </label>
+                <div className="relative">
+                  <IndianRupee className="h-4 w-4 text-[#475569] absolute left-3 top-3 pointer-events-none" />
+                  <input
+                    type="number"
+                    min={fairRange ? fairRange.fair_range_min : 1}
+                    max={fairRange ? fairRange.fair_range_max : 500000}
+                    step="0.01"
+                    required={Boolean(fairRange)}
+                    value={agreedPrice}
+                    onChange={(e) => {
+                      setHasEditedPrice(true);
+                      setAgreedPrice(e.target.value);
+                      if (error) setError('');
+                    }}
+                    placeholder={fairRange ? `${fairRange.fair_range_min} - ${fairRange.fair_range_max}` : 'Negotiable / TBD'}
+                    className={`w-full pl-9 pr-3.5 py-2.5 bg-white border rounded-xl text-sm text-[#172033] placeholder-slate-400 focus:outline-none focus:ring-1 transition ${
+                      isPriceInvalid
+                        ? 'border-rose-400 focus:border-rose-500 focus:ring-rose-500'
+                        : 'border-[#e2e8f0] focus:border-blue-600 focus:ring-blue-600'
+                    }`}
+                  />
+                </div>
+                {isPriceInvalid && (
+                  <p className="mt-1 text-[11px] font-medium text-rose-600">
+                    Price must be between ₹{fairRange.fair_range_min} and ₹{fairRange.fair_range_max}.
+                  </p>
+                )}
 
-            {/* Regression Fair Price Benchmark Notice */}
-            {fairRange && (
-              <div className="mt-2.5 p-2.5 bg-blue-50 rounded-xl border border-blue-200 flex items-center justify-between text-xs text-blue-700">
-                <span className="flex items-center font-medium">
-                  <Sparkles className="h-3.5 w-3.5 mr-1.5 text-blue-600" />
-                  Fair Market Benchmark (1.5 hrs):
-                </span>
-                <span className="font-bold">₹{fairRange.fair_range_min} - ₹{fairRange.fair_range_max}</span>
+                {/* Regression Fair Price Benchmark Notice */}
+                {fairRange && (
+                  <div className="mt-2.5 p-2.5 bg-blue-50 rounded-xl border border-blue-200 flex items-center justify-between text-xs text-blue-700">
+                    <span className="flex items-center font-medium">
+                      <Sparkles className="h-3.5 w-3.5 mr-1.5 text-blue-600" />
+                      Fair Market Benchmark (1.5 hrs):
+                    </span>
+                    <span className="font-bold">₹{fairRange.fair_range_min} - ₹{fairRange.fair_range_max}</span>
+                  </div>
+                )}
               </div>
-            )}
+            );
+          })()}
           </div>
 
-          <div className="flex items-center space-x-3 pt-3">
+          <div className="flex items-center space-x-3 px-6 py-4 border-t border-[#e2e8f0] bg-slate-50/70 shrink-0">
             <button
               type="button"
               onClick={onClose}
