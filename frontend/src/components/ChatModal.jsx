@@ -199,10 +199,17 @@ const ChatModal = ({ booking, onClose }) => {
   ]);
   const socketRef = useRef(null);
   const messagesEndRef = useRef(null);
+  const botEndRef = useRef(null);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   };
+
+  useEffect(() => {
+    if (botOpen) {
+      botEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [botMessages, botOpen]);
 
   // REAL DATE & TIME FORMATTER
   const formatMessageTime = (msg) => {
@@ -396,7 +403,7 @@ const ChatModal = ({ booking, onClose }) => {
 
         {/* Collapsible In-Chat Booking Assistant */}
         {botOpen && (
-          <div className="bg-emerald-50/70 border-b border-emerald-200 p-3 space-y-2.5 shrink-0 max-h-56 flex flex-col">
+          <div className="bg-emerald-50/70 border-b border-emerald-200 p-3 space-y-2.5 shrink-0 max-h-64 flex flex-col">
             <div className="flex items-center justify-between">
               <span className="text-[11px] font-bold text-emerald-800 flex items-center space-x-1.5">
                 <Bot className="w-3.5 h-3.5 text-emerald-600" />
@@ -446,6 +453,7 @@ const ChatModal = ({ booking, onClose }) => {
                   </div>
                 </div>
               ))}
+              <div ref={botEndRef} />
             </div>
 
             <div className="flex flex-wrap gap-1.5 text-[10px]">
